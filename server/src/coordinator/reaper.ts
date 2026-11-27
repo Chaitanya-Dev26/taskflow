@@ -1,6 +1,7 @@
 import type { Db } from "../db/pool.js";
 import { withTx } from "../db/pool.js";
 import type { Logger } from "../lib/logger.js";
+import { recovered } from "../lib/metrics.js";
 import type { Redis } from "../redis/client.js";
 import { keys } from "../redis/keys.js";
 
@@ -46,6 +47,7 @@ export class Reaper {
     const jobs: Record<string, RecoveryOutcome> = {};
     for (const id of ids) {
       jobs[id] = await this.recoverJob(id, workerId, "heartbeat expired");
+      recovered.inc({ source: "reaper", outcome: jobs[id] });
       // Remove each id only after its recovery is committed: a crash mid-reap just repeats it.
       await this.redis.lrem(keys.processing(workerId), 1, id);
     }
@@ -80,6 +82,7 @@ export class Reaper {
     const out: Record<string, RecoveryOutcome> = {};
     for (const r of rows) {
       out[r.id] = await this.recoverJob(r.id, r.worker_id, `no heartbeat in postgres for ${staleAfterS}s`);
+      recovered.inc({ source: "pg_sweep", outcome: out[r.id]! });
     }
     // Also retire the stale workers themselves (ISSUE-018). Without this, a worker that died
     // while invisible to the Redis reaper (e.g. after a Redis wipe) stays "active" forever,

@@ -29,6 +29,8 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-022 | 5d | Intermittent test failure: `test_adhoc_target_url_success_is_signed_and_result_stored` (1 in 8 full runs) | ✅ resolved |
 | ISSUE-023 | 5d | Shop bug: idempotency key reused across restarts, so a new order got an old order's finished job | ✅ resolved |
 | ISSUE-024 | 5d | **Bug:** workers that couldn't run a job starved the one worker that could (2 of 10 wrongly dead) | ✅ resolved |
+| ISSUE-025 | 6 | **Observability bug:** the first event of a labelled counter was invisible to `increase()`/`rate()` (dashboard showed 0 recoveries after a real one) | ✅ resolved |
+| ISSUE-026 | 6 | Grafana: series in per-type/per-route panels were indistinguishable (all near-white) | ✅ resolved |
 
 ---
 
@@ -229,3 +231,17 @@ Status: 🔴 open · ✅ resolved
   - 2 new tests (hand-back and duplicate skip are not useful work, a successful run is; delay growth and cap); pytest 59/59 ×3.
   - Live re-test with **30 jobs** and the same 20 s grace: **30/30 succeeded on attempt 1 on the shop worker**, 2.3 hand-backs per job (−60%), average 5.0 s and worst 11.3 s from submit to done.
 - **Known limitation (for the design doc):** a type that only some workers can run pays a routing delay. Per-type queues would remove it; recorded as a future improvement rather than built now.
+
+## ISSUE-025 — first event of a labelled counter was invisible ✅ (found during Phase 6 regression)
+- **Phase:** 6
+- **Symptom:** after the hardening e2e test (a worker killed mid-job, the job recovered), `sum(increase(tf_recovered_jobs_total[10m]))` returned **0**, so the "Recovered jobs" panel showed nothing. Yet the raw counter was 1: `tf_recovered_jobs_total{source="pg_sweep",outcome="requeued"} = 1`.
+- **Root cause:** a classic Prometheus pitfall. A labelled counter series only appears on its first increment, already at **1**. `increase()`/`rate()` need an earlier sample to compare against, so the first event is never counted. The panel would miss *the first* recovery, the first failed callback, the first dead job type, which are exactly the events you most want to see. Unlabelled counters (e.g. `tf_redis_rebuilds_total`) were unaffected, which is why the rebuild panel did show the FLUSHALLs.
+- **Fix:** every service exports its known label combinations at **0** from startup. Node: `zeroInitCounters(service)` (the API owns enqueue counters; the coordinator owns relay/recovery/cron/callback counters). Worker: `zero_init()` for its registered job types × outcomes, its queues and its HTTP status classes.
+- **Verified:** new tests in both suites (series exported before any event). **Live:** after deploying, I killed a worker mid-job; the job recovered in 23 s, and `increase(tf_recovered_jobs_total{source="reaper"}[5m]) ≈ 1.09` (was 0 before the fix; the fraction is normal Prometheus extrapolation).
+
+## ISSUE-026 — Grafana series indistinguishable ✅
+- **Phase:** 6 (visual review of the provisioned dashboard)
+- **Symptom:** in "Handler run time by job type", "API latency by route" and similar panels, every series was drawn in the same near-white, so they couldn't be told apart. The "Leaders" stat title was also truncated to "Lead…".
+- **Root cause:** a single query that yields one series per label value only got one colour override. Grafana's "shades" mode was tried next, but its shades of a near-white base are almost identical.
+- **Fix:** the monochrome design gets a second channel: **grey level × line style** (4 greys × solid/dashed/dotted = 12 styles), assigned to known series names (job types, routes, queues, states, callback results). Unknown series fall back to shades. Stat widths rebalanced; the dashboard is generated from code (`deploy/grafana/build_dashboard.py`).
+- **Verified:** re-captured panel screenshots: the 7 job-type lines are distinguishable by grey and dash pattern.

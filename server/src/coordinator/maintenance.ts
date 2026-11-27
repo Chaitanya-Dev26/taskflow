@@ -1,6 +1,7 @@
 import type { Db } from "../db/pool.js";
 import { syncPausedToRedis } from "../db/queues.js";
 import type { Logger } from "../lib/logger.js";
+import { redisRebuilds } from "../lib/metrics.js";
 import type { Redis } from "../redis/client.js";
 import { keys } from "../redis/keys.js";
 
@@ -30,6 +31,7 @@ export class RedisRebuilder {
     );
     await syncPausedToRedis(this.db, this.redis);
     await this.redis.set(keys.epoch, new Date().toISOString());
+    redisRebuilds.inc();
     this.logger.warn({ requeued: rowCount }, "redis epoch missing: rebuilt queues from postgres");
     return rowCount ?? 0;
   }

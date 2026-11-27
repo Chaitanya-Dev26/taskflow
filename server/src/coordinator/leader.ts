@@ -1,5 +1,6 @@
 import pg from "pg";
 import type { Logger } from "../lib/logger.js";
+import { isLeader } from "../lib/metrics.js";
 
 /** Arbitrary but fixed 64-bit key for the coordinator's session-level advisory lock. */
 export const COORDINATOR_LOCK_KEY = 7_461_726_001;
@@ -38,6 +39,7 @@ export class LeaderElector {
         ]);
         if (rows[0]?.ok) {
           this.isLeader = true;
+          isLeader.set(1);
           this.startHealthCheck(onLost);
           this.logger.info("acquired leadership");
           return;
@@ -75,6 +77,7 @@ export class LeaderElector {
   private lose(onLost: (reason: string) => void, reason: string): void {
     if (!this.isLeader) return;
     this.isLeader = false;
+    isLeader.set(0);
     if (this.healthTimer) clearInterval(this.healthTimer);
     this.logger.error({ reason }, "lost leadership");
     onLost(reason);

@@ -67,8 +67,9 @@ class Store:
                       AND state IN ('queued', 'retrying', 'scheduled')
                       AND run_at <= now()
                 RETURNING id, type, queue, payload, attempts, max_attempts, timeout_s,
-                          created_at, run_at, target_url,
-                          extract(epoch FROM now() - created_at)::float8 AS age_s""",
+                          created_at, run_at, target_url, request_id,
+                          extract(epoch FROM now() - created_at)::float8 AS age_s,
+                          extract(epoch FROM now() - run_at)::float8 AS wait_s""",
                 (worker_id, job_id),
             ).fetchone()
             if row is None:

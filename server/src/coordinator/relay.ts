@@ -2,6 +2,7 @@ import pg from "pg";
 import type { Db } from "../db/pool.js";
 import type { Logger } from "../lib/logger.js";
 import type { Redis } from "../redis/client.js";
+import { outboxRelayed } from "../lib/metrics.js";
 import { delayedMember, keys } from "../redis/keys.js";
 
 interface OutboxRow {
@@ -118,6 +119,7 @@ export class OutboxRelay {
 
       await client.query(`DELETE FROM outbox WHERE id = ANY($1::bigint[])`, [rows.map((r) => r.id)]);
       await client.query("COMMIT");
+      for (const row of rows) outboxRelayed.inc({ target: row.target });
       this.logger.debug({ count: rows.length }, "relayed outbox batch");
       return rows.length;
     } catch (err) {

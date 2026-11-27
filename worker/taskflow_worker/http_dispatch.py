@@ -15,6 +15,7 @@ from typing import Any
 
 from .context import JobContext
 from .errors import PermanentError
+from .metrics import HTTP_DISPATCH
 from .signing import SIGNATURE_HEADER, signature_header
 from .ssrf import assert_safe_url
 
@@ -72,7 +73,9 @@ def dispatch(
     except urllib.error.HTTPError as exc:
         status, raw = exc.code, exc.read(2000)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        HTTP_DISPATCH.labels(status_class="error").inc()
         raise RetryableHttpError(f"request to {url} failed: {exc}") from exc
+    HTTP_DISPATCH.labels(status_class=f"{status // 100}xx").inc()
 
     text = raw.decode("utf-8", errors="replace")
     if 200 <= status < 300:

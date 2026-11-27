@@ -81,6 +81,7 @@ def worker(db: psycopg.Connection[Any], r: redis.Redis, registry: Registry) -> I
         retry_cap_ms=5000,
         heartbeat_interval_s=0.2,
         alive_ttl_s=2,
+        metrics_port=0,  # don't open :9100 inside the test process
     )
     store = Store(TEST_DB_URL)
     w = Worker(settings, registry, store=store, redis_client=r, worker_id="test-worker-1")

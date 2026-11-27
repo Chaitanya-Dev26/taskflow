@@ -1,5 +1,6 @@
 import type { Db } from "../db/pool.js";
 import type { Logger } from "../lib/logger.js";
+import { callbacks as callbackMetric } from "../lib/metrics.js";
 import { SIGNATURE_HEADER, signatureHeader } from "../lib/signing.js";
 import { UnsafeUrlError, assertSafeUrl } from "../lib/ssrf.js";
 
@@ -56,6 +57,7 @@ export class CallbackDispatcher {
           const o = outcomes[i]!;
           if (o.ok) {
             delivered++;
+            callbackMetric.inc({ result: "delivered" });
             await client.query(
               `UPDATE callbacks SET delivered_at = now(), attempts = attempts + 1, last_status = $2, last_error = NULL WHERE id = $1`,
               [cb.id, o.status],
@@ -64,6 +66,7 @@ export class CallbackDispatcher {
             const attempts = cb.attempts + 1;
             const giveUp = attempts >= this.opts.maxAttempts || o.permanent;
             if (giveUp) failed++;
+            callbackMetric.inc({ result: giveUp ? "failed" : "retry" });
             await client.query(
               `UPDATE callbacks SET attempts = $2::int, last_status = $3, last_error = $4,
                       next_attempt_at = now() + make_interval(secs => least(3600, power(2, $2::int))),

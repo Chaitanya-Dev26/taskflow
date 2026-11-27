@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { JobsRepo } from "../../db/jobs.js";
 import { fingerprint } from "../../lib/fingerprint.js";
+import { idempotentReplays, jobsEnqueued } from "../../lib/metrics.js";
 import { HttpError } from "../errors.js";
 import { CreateJobBody, IdempotencyKeyHeader, JobIdParams, ListJobsQuery, RetryBody } from "../schemas.js";
 
@@ -22,7 +23,10 @@ export function jobsRouter(jobs: JobsRepo): Router {
       callbackUrl: body.callback_url,
       idempotencyKey,
       idempotencyFingerprint: idempotencyKey ? fingerprint(body) : undefined,
+      requestId: String(req.id),
     });
+    if (created) jobsEnqueued.inc({ queue: job.queue, mode: job.target_url ? "http" : "worker" });
+    else idempotentReplays.inc();
     res.location(`/v1/jobs/${job.id}`);
     if (!created) res.setHeader("Idempotent-Replayed", "true");
     // 202 = accepted a new job; 200 = this exact request was already accepted earlier.

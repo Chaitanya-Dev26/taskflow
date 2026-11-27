@@ -5,11 +5,13 @@ import { createSchedulesRepo } from "../db/schedules.js";
 import { createTargetsRepo } from "../db/targets.js";
 import { createPool } from "../db/pool.js";
 import { createLogger } from "../lib/logger.js";
+import { initMetrics } from "../lib/metrics.js";
 import { createRedis } from "../redis/client.js";
 import { createApp } from "./app.js";
 
 const config = loadConfig();
 const logger = createLogger("api", config.LOG_LEVEL);
+initMetrics("api");
 const db = createPool(config.DATABASE_URL);
 const redis = createRedis(config.REDIS_URL);
 

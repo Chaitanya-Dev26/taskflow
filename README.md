@@ -8,6 +8,7 @@ A fault-tolerant background job system: a small, inspectable Sidekiq/Celery. App
 ```bash
 docker compose up -d --build --scale worker=2
 open http://localhost:3100            # dashboard
+open http://localhost:3300            # Grafana: "TaskFlow overview" (metrics)
 
 # Optional: the example customer app that integrates TaskFlow
 docker compose --profile example up -d --build --scale worker=2

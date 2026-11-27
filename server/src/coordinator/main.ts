@@ -1,10 +1,13 @@
 import { loadConfig } from "../config.js";
 import { createPool } from "../db/pool.js";
 import { syncPausedToRedis } from "../db/queues.js";
+import { createServer } from "node:http";
 import { createLogger } from "../lib/logger.js";
+import { initMetrics, isLeader, registry } from "../lib/metrics.js";
 import { createRedis } from "../redis/client.js";
 import { LuaScript } from "../redis/scripts.js";
 import { CallbackDispatcher } from "./callbacks.js";
+import { registerStateGauges } from "./gauges.js";
 import { LeaderElector } from "./leader.js";
 import { RedisRebuilder, StaleQueueReconciler, pruneWorkers } from "./maintenance.js";
 import { IntervalLoop } from "./loop.js";
@@ -17,6 +20,26 @@ const config = loadConfig();
 const logger = createLogger("coordinator", config.LOG_LEVEL);
 const db = createPool(config.DATABASE_URL, 5);
 const redis = createRedis(config.REDIS_URL);
+
+initMetrics("coordinator");
+registerStateGauges(db, redis);
+isLeader.set(0);
+const metricsServer = createServer(async (req, res) => {
+  if (req.url === "/metrics") {
+    try {
+      const body = await registry.metrics();
+      res.writeHead(200, { "content-type": registry.contentType }).end(body);
+    } catch (err) {
+      res.writeHead(500).end(String(err));
+    }
+  } else if (req.url === "/healthz") res.writeHead(200).end("ok");
+  else res.writeHead(404).end();
+});
+if (config.COORDINATOR_METRICS_PORT) {
+  metricsServer.listen(config.COORDINATOR_METRICS_PORT, () =>
+    logger.info({ port: config.COORDINATOR_METRICS_PORT }, "metrics endpoint listening"),
+  );
+}
 
 const relay = new OutboxRelay(db, redis, config.DATABASE_URL, logger, {
   pollMs: config.RELAY_POLL_MS,
@@ -59,6 +82,7 @@ async function shutdown(signal: string, code = 0) {
   logger.info({ signal }, "shutting down");
   await Promise.all([relay.stop(), ...loops.map((l) => l.stop())]);
   await elector.release();
+  metricsServer.close();
   await Promise.allSettled([db.end(), redis.quit()]);
   process.exit(code);
 }

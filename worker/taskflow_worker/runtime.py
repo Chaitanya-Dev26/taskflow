@@ -22,6 +22,7 @@ from .errors import JobTimeout, PermanentError, UnknownTaskError
 from .heartbeat import Heartbeat
 from .http_dispatch import dispatch
 from .logging import get_logger
+from .metrics import BUSY, JOBS, RUN_SECONDS, WAIT_SECONDS, serve, zero_init
 from .registry import Registry
 from .store import JobRow, Store
 from .timeouts import time_limit
@@ -82,6 +83,8 @@ class Worker:
 
     def run(self) -> None:
         self.store.register_worker(self.id, socket.gethostname(), os.getpid(), self.queues)
+        zero_init(self.registry.names(), self.queues)
+        serve(self.settings.metrics_port)
         # The heartbeat uses its own DB connection: psycopg connections serialize access.
         heartbeat = Heartbeat(
             self.id,
@@ -183,10 +186,22 @@ class Worker:
                     found=self.store.describe(job_id),  # ISSUE-022 diagnostics
                 )
             return False
-        log = self.log.bind(job_id=job_id, type=job["type"], attempt=job["attempts"])
+        # request_id links this job's log lines to the API request that created it.
+        log = self.log.bind(
+            job_id=job_id, type=job["type"], attempt=job["attempts"], request_id=job["request_id"]
+        )
         if not self._can_run(job):
             self._handle_unknown_type(job, log)
             return False
+        WAIT_SECONDS.labels(queue=job["queue"]).observe(max(0.0, job["wait_s"]))
+        BUSY.set(1)
+        try:
+            return self._run_claimed(job, log)
+        finally:
+            BUSY.set(0)
+
+    def _run_claimed(self, job: JobRow, log: Any) -> bool:
+        job_id = str(job["id"])
         ctx = JobContext(
             job_id=job_id,
             type=job["type"],
@@ -204,20 +219,26 @@ class Worker:
             with time_limit(self.effective_timeout_s(job)):
                 result = self._execute(job, ctx)
         except JobTimeout as exc:
+            RUN_SECONDS.labels(type=job["type"]).observe(elapsed_ms() / 1000)
             self._on_failure(job, ctx, f"JobTimeout: {exc}", "timed_out", elapsed_ms(), log)
             return True
         except PermanentError as exc:
+            RUN_SECONDS.labels(type=job["type"]).observe(elapsed_ms() / 1000)
+            JOBS.labels(type=job["type"], outcome="dead").inc()
             error = f"{type(exc).__name__}: {exc}"
             ctx.log(traceback.format_exc(limit=20), level="error")
             self.store.fail_permanently(job, self.id, error, "failed", elapsed_ms())
             log.warning("job failed permanently", error=error)
             return True
         except Exception as exc:  # noqa: BLE001 - handler errors are data, not crashes
+            RUN_SECONDS.labels(type=job["type"]).observe(elapsed_ms() / 1000)
             ctx.log(traceback.format_exc(limit=20), level="error")
             self._on_failure(job, ctx, f"{type(exc).__name__}: {exc}", "failed", elapsed_ms(), log)
             return True
 
         duration_ms = elapsed_ms()
+        RUN_SECONDS.labels(type=job["type"]).observe(duration_ms / 1000)
+        JOBS.labels(type=job["type"], outcome="succeeded").inc()
         if self.store.complete(job, self.id, to_jsonable(result), duration_ms):
             log.info("job succeeded", duration_ms=duration_ms)
         else:
@@ -242,6 +263,7 @@ class Worker:
             reason = f"no handler for job type {job['type']!r} on worker {self.id}"
         if job["age_s"] < self.settings.unknown_type_grace_s:
             self.store.release(job, self.id, self.release_delay_ms(job["age_s"]), reason)
+            JOBS.labels(type=job["type"], outcome="released").inc()
             log.info("cannot run here; released for another worker", reason=reason)
             return
         error = (
@@ -249,6 +271,7 @@ class Worker:
             f"{self.settings.unknown_type_grace_s}s"
         )
         self.store.fail_permanently(job, self.id, error, "failed", 0)
+        JOBS.labels(type=job["type"], outcome="dead").inc()
         log.warning("no capable worker within grace period -> dead letter", reason=reason)
 
     def _on_failure(
@@ -265,9 +288,13 @@ class Worker:
                 job["attempts"], self.settings.retry_base_ms, self.settings.retry_cap_ms
             )
             self.store.schedule_retry(job, self.id, error, outcome, duration_ms, delay)
+            JOBS.labels(
+                type=job["type"], outcome="timed_out" if outcome == "timed_out" else "retry"
+            ).inc()
             log.warning("job failed; retry scheduled", error=error, retry_in_ms=delay)
         else:
             self.store.fail_permanently(job, self.id, error, outcome, duration_ms)
+            JOBS.labels(type=job["type"], outcome="dead").inc()
             log.warning("job failed; out of attempts -> dead letter", error=error)
 
     def _execute(self, job: JobRow, ctx: JobContext) -> Any:

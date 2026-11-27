@@ -1,5 +1,6 @@
 import type { Redis } from "../redis/client.js";
 import { QUEUES, keys } from "../redis/keys.js";
+import { jobsPromoted } from "../lib/metrics.js";
 import { LuaScript } from "../redis/scripts.js";
 
 /** Moves due delayed/retrying jobs from `tf:delayed` to their ready lists (atomic Lua). */
@@ -22,6 +23,7 @@ export class Promoter {
         ),
       );
       total += n;
+      if (n) jobsPromoted.inc(n);
       if (n < this.batchSize) return total;
     }
   }

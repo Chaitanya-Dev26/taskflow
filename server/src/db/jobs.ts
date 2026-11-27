@@ -25,6 +25,7 @@ export interface JobRow {
   schedule_id: string | null;
   target_url: string | null;
   callback_url: string | null;
+  request_id: string | null;
 }
 
 export interface AttemptRow {

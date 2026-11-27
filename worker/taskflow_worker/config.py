@@ -52,6 +52,7 @@ class Settings(BaseModel):
     # Worker role (ISSUE-021): False = this worker runs only its Python handlers and hands
     # HTTP-target jobs back to workers that can reach the targets.
     http_targets: bool = True
+    metrics_port: int = 9100  # 0 disables the /metrics endpoint
     unknown_type_grace_s: int = 600
     unknown_type_retry_ms: int = 1000
 
@@ -78,6 +79,7 @@ class Settings(BaseModel):
             ("ALLOW_PRIVATE_TARGETS", "allow_private_targets"),
             ("UNKNOWN_TYPE_GRACE_S", "unknown_type_grace_s"),
             ("WORKER_HTTP_TARGETS", "http_targets"),
+            ("METRICS_PORT", "metrics_port"),
         ):
             if v := env.get(key):
                 data[field] = v

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import express from "express";
 import { pinoHttp } from "pino-http";
 import type { JobsRepo } from "../db/jobs.js";
@@ -6,6 +7,7 @@ import type { Db } from "../db/pool.js";
 import type { SchedulesRepo } from "../db/schedules.js";
 import type { TargetsRepo } from "../db/targets.js";
 import type { Logger } from "../lib/logger.js";
+import { httpDuration, registry } from "../lib/metrics.js";
 import { apiKeyAuth } from "./auth.js";
 import { errorHandler } from "./errors.js";
 import { deadLetterRouter } from "./routes/deadLetter.js";
@@ -33,7 +35,36 @@ export function createApp(deps: AppDeps) {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "1mb" }));
-  app.use(pinoHttp({ logger: deps.logger, autoLogging: { ignore: (req) => req.url === "/healthz" } }));
+  // Request ids: honour a sane incoming X-Request-Id (so a caller's trace id flows through),
+  // otherwise generate one. Echoed in the response, written to every log line and stored on
+  // the job, so one id links API log → job → worker logs.
+  app.use(
+    pinoHttp({
+      logger: deps.logger,
+      genReqId: (req, res) => {
+        const incoming = req.headers["x-request-id"];
+        const id = typeof incoming === "string" && /^[\w.:-]{1,100}$/.test(incoming) ? incoming : randomUUID();
+        res.setHeader("X-Request-Id", id);
+        return id;
+      },
+      customProps: (req) => ({ request_id: req.id }),
+      autoLogging: { ignore: (req) => req.url === "/healthz" || req.url === "/metrics" },
+    }),
+  );
+  // Latency histogram, labelled by the ROUTE PATTERN (/v1/jobs/:id), never the raw URL, to
+  // keep metric cardinality bounded.
+  app.use((req, res, next) => {
+    const end = httpDuration.startTimer();
+    res.on("finish", () => {
+      const route = req.route ? `${req.baseUrl}${req.route.path}` : req.path === "/metrics" ? "/metrics" : "unmatched";
+      end({ method: req.method, route, status: String(res.statusCode) });
+    });
+    next();
+  });
+
+  app.get("/metrics", async (_req, res) => {
+    res.set("Content-Type", registry.contentType).send(await registry.metrics());
+  });
 
   app.get("/healthz", (_req, res) => {
     res.json({ status: "ok" });

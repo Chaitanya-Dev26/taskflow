@@ -3,6 +3,7 @@ import type { Db } from "../db/pool.js";
 import type { ScheduleRow } from "../db/schedules.js";
 import { CronError, nextRun } from "../lib/cron.js";
 import type { Logger } from "../lib/logger.js";
+import { schedulesFired } from "../lib/metrics.js";
 
 export interface FireResult {
   scheduleId: string;
@@ -70,6 +71,7 @@ export class Scheduler {
           [s.id, next, fireTime, job?.id ?? null],
         );
         fired.push({ scheduleId: s.id, fireTime, jobId: job?.id ?? null, nextRunAt: next });
+        schedulesFired.inc({ result: job ? "enqueued" : "duplicate" });
       }
       await client.query("COMMIT");
     } catch (err) {

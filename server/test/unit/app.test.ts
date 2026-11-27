@@ -37,6 +37,7 @@ function fakeRepo(): JobsRepo & { created: NewJob[] } {
         schedule_id: null,
         target_url: job.targetUrl ?? null,
         callback_url: job.callbackUrl ?? null,
+        request_id: job.requestId ?? null,
       };
       rows.set(row.id, row);
       return { job: row, created: true };
@@ -159,5 +160,33 @@ describe("Idempotency-Key header validation", () => {
     expect(r1.status).toBe(400);
     const r2 = await http.post("/v1/jobs").set("x-api-key", KEY).set("idempotency-key", "k".repeat(201)).send({ type: "noop" });
     expect(r2.status).toBe(400);
+  });
+});
+
+describe("request ids", () => {
+  it("echoes a valid incoming X-Request-Id and stores it on the job", async () => {
+    const { repo, http } = app();
+    const res = await http.post("/v1/jobs").set("x-api-key", KEY).set("x-request-id", "trace-abc.123").send({ type: "noop" });
+    expect(res.headers["x-request-id"]).toBe("trace-abc.123");
+    expect(repo.created[0]!.requestId).toBe("trace-abc.123");
+  });
+
+  it("replaces an unsafe incoming id with a generated UUID", async () => {
+    const res = await app().http.get("/healthz").set("x-request-id", "bad id with spaces <script>");
+    expect(res.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe("GET /metrics", () => {
+  it("exposes Prometheus metrics without the API key, labelled by route pattern", async () => {
+    const { http } = app();
+    await http.post("/v1/jobs").set("x-api-key", KEY).send({ type: "noop", queue: "high" });
+    await http.get("/v1/jobs/6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b").set("x-api-key", KEY);
+    const res = await http.get("/metrics");
+    expect(res.status).toBe(200);
+    expect(res.text).toMatch(/tf_jobs_enqueued_total\{queue="high",mode="worker"\} \d+/);
+    // route pattern, not the raw id (bounded cardinality)
+    expect(res.text).toContain('route="/v1/jobs/:id"');
+    expect(res.text).not.toContain("6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b");
   });
 });
