@@ -37,6 +37,7 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-030 | 7 | Benchmark method too weak to trust the throughput numbers (raised by you) | ✅ resolved (full run deferred) |
 | ISSUE-031 | 7 | Some Python files were never linted (Grafana generator, shop worker, scripts) | ✅ resolved |
 | ISSUE-032 | 7 | **Build bug:** the example shop's Docker image could no longer be built (`EINTEGRITY` on the SDK tarball) | ✅ resolved |
+| ISSUE-033 | 8 | All TaskFlow containers were stopped from outside (twice) during the README checks | 🔴 open (cause not yet found) |
 
 ---
 
@@ -357,3 +358,23 @@ Status: 🔴 open · ✅ resolved
   - CI shop job in a fresh copy with an **empty npm cache**: SDK build → `npm ci` (363 packages) → lint exit 0 → build exit 0
   - the installed SDK is a real directory identical to the built `dist`
 - **Live check (with your OK):** the shop container runs the new image (container image ID = `taskflow-shop:dev` ID `sha256:6c746efc…`). `scripts/e2e_shop.sh` passed **5/5**: signup → welcome email, checkout → invoice with a signed callback, retries with backoff, unsigned requests rejected (401), and the shop's cron report.
+
+## ISSUE-033 — all TaskFlow containers were stopped from outside during the README checks 🔴 open
+- **Phase:** 8 (verifying the README's Docker examples)
+- **Symptom:**
+  - API calls failed with `curl: (7) Failed to connect to localhost port 8080` and `HTTP 000`.
+  - Every TaskFlow container showed `Exited (0)` or `Exited (143)`. This happened twice.
+  - The **first time** (around 23:25 IST on 2026-11-27) wasn't observed live; it was noticed about 40 minutes later.
+  - The **second time**, the stack was started with `docker compose --profile example start` (no rebuild) and reported `{"status":"ready"}`, then went down again within seconds.
+- **What the Docker event log shows (second time):**
+  - `00:04:27` the TaskFlow containers start; `00:04:37` migrations finish and the services are up.
+  - `00:05:01`–`00:05:02` the **unrelated** container `terramind-control-plane` (a local Kubernetes node) is killed (exit 137).
+  - `00:05:03` **every** TaskFlow container receives a stop signal and exits **cleanly**: exit `0`, or `143` (= SIGTERM) for the two Next.js apps.
+- **What this rules out:** a crash, out-of-memory kill or TaskFlow bug. Those would show non-zero exits, `OOMKilled`, or only some services stopping. Something outside TaskFlow asked Docker to stop *all* running containers, the unrelated one first.
+- **Root cause:** not established. Candidates to check: a "stop all" action in Docker Desktop, a script or tool from the other project (the Kubernetes container was stopped first), or Docker Desktop's resource-saver or update behaviour.
+- **Impact:** no data loss (Postgres shut down cleanly; volumes untouched). Two README checks couldn't run (PROGRESS.md, Phase 8, open task 1).
+- **Current state:** at your request Docker Desktop was **quit** (verified: no Docker processes left, engine stopped) and won't be reopened without your OK.
+- **Next steps (when Docker is reopened, with your OK):**
+  1. Ask you whether you stopped the containers yourself.
+  2. Read Docker Desktop's host logs around those times.
+  3. Watch `docker events` while the stack is idle to see whether it happens again and what precedes it.

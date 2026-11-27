@@ -10,8 +10,8 @@ Status legend: ⏳ in progress · ✅ completed · ⬜ not started
 | 4 | Hardening (idempotency, cancel, Redis-wipe rebuild, PG sweep) | ✅ |
 | 5 | Next.js dashboard, SDKs, HTTP target mode, example shop, callbacks | ✅ |
 | 6 | Metrics, Grafana, structured logs | ✅ |
-| 7 | Chaos suite, benchmarks, CI | ⏳ |
-| 8 | Docs, ADRs, incident write-up, deploy, video | ⬜ |
+| 7 | Chaos suite, benchmarks, CI | ✅ |
+| 8 | Docs, ADRs, incident write-up, deploy, video | ⏳ |
 
 ---
 
@@ -394,3 +394,50 @@ ISSUE-025 ✅ (first counter event invisible to `increase()`), ISSUE-026 ✅ (Gr
 - **Shop on the new image (your OK):** `scripts/e2e_shop.sh` **5/5 passed**.
 
 **Issues this phase:** ISSUE-027, 028, 029, 030, 031, 032 ✅. ISSUE-001 re-checked.
+
+---
+
+## Phase 8 — Docs, ADRs, incident write-up, deploy, video ⏳
+Started: 2026-11-27 · **Not completed:** the open tasks below are planned but not done, on purpose (your instruction).
+
+### Done
+- **README rewritten** for recruiters and integrators:
+  - highlights, Mermaid architecture diagram, how a job flows, quickstart with service URLs
+  - **"Integrate TaskFlow into your project"** (your request):
+    - Step 1: run TaskFlow (secrets, production note)
+    - Step 2: submit jobs (REST from any language; TypeScript and Python SDKs; how to install them, since they aren't published)
+    - Step 3a: Python worker mode (`@task`, `ctx`, `PermanentError`, worker image, `docker run`, worker roles)
+    - Step 3b: HTTP target mode (registration, the signed request, verifying it, response-code table)
+    - Step 4: results (polling, signed callbacks)
+    - cron schedules; the example shop as a complete reference
+  - full REST API table, configuration table, failure-handling table (each row says which test covers it), observability, development and CI, project layout, further reading
+  - **Every fact checked against the code** while writing. Corrections caught that way:
+    - `retry` accepts only `dead`/`cancelled` jobs
+    - backoff defaults are 1 s / 5 min
+    - the default for `max_attempts` is 3
+    - the damaged-AOF repair is verified by hand, not by a test
+- **`docs/design.md`:** goals and non-goals, components, data model (tables and Redis keys), job-lifecycle state diagram, coordinator loops with real intervals, guarantees, failure handling, security, performance, known limitations. Checked against the code; examples:
+  - the SSRF guard's address ranges were tested directly (CGNAT, metadata address and IPv4-mapped IPv6 are blocked)
+  - the callback trigger and the coordinator's loop wiring were read
+  - the success fence (`state IN ('running','retrying') AND attempts = …`) defines the documented "late results" rule
+- **`docs/adr/`: 8 decision records** plus an index:
+  - Postgres as source of truth, transactional outbox, lists + Lua vs. Streams, weighted priority, advisory-lock leader election, at-least-once with idempotency keys, HTTP target mode, handing back unrunnable jobs
+  - two wrong statements caught by checking the code: workers *poll* (5 → 200 ms idle backoff) rather than block; a queue weight of 0 is accepted and skipped
+- **Verified (without Docker):**
+  - README TypeScript samples type-check against the real SDK (TypeScript 5, strict)
+  - the Python SDK installs from the public GitHub repo, and its README example ran a job end to end (before Docker was closed)
+  - 0 broken links or anchors in README, design doc and ADRs
+
+### Open tasks and how we'll do them
+| # | Task | Plan | Needs |
+|---|---|---|---|
+| 1 | **Finish the README checks that need Docker** | The custom worker image from Step 3a was built, but no job ran on it (the stack stopped, ISSUE-033). Re-run: build `FROM taskflow-worker:dev`, run it with `WORKER_HTTP_TARGETS=false`, submit one good and one bad job (expect `succeeded` and `dead` via `PermanentError`). Then register and delete a target, and call the schedule preview from the README. Remove the test container and image afterwards. | Docker open (your OK) |
+| 2 | **Check the Mermaid diagrams on GitHub** | After the next push, open the README and `docs/design.md` on GitHub and confirm the three diagrams render; fix any syntax GitHub rejects. | Push (your OK) |
+| 3 | **Incident write-up** (`docs/incidents/`) | Write one real bug as a blameless postmortem: summary, impact, timeline, root cause, fix, verification, lessons. Best candidate: **ISSUE-028** (a damaged Redis AOF kept all of TaskFlow down; the fix had a bug of its own). Alternatives: ISSUE-024 (capable worker starved) or ISSUE-032 (unbuildable image hidden by npm's cache). | Your choice of incident |
+| 4 | **Deploy a live demo** | One small Linux VPS running `docker compose` with secrets set, HTTPS through a reverse proxy, only the dashboard (read-only) and the API exposed, Postgres/Redis/Grafana private. | Your permission: costs money, needs an account |
+| 5 | **Demo GIF and 2–3 min video** | Script: submit jobs → dashboard → kill a worker and wipe Redis live → every job still completes → Grafana → the shop integration. Record with screen capture; add the GIF to the README. | Docker open; you record or approve the recording |
+| 6 | **Full benchmark run** (from ISSUE-030) | `caffeinate -i worker/.venv/bin/python bench/run.py` (~1.5 h) on a more powerful machine, quiet, ≥ 20 GB free disk; regenerates `docs/benchmarks.md`. | A more powerful machine |
+| 7 | **Push the pending commits** | Local commits not yet on GitHub (the PROGRESS update from Phase 7 and this phase's docs). Push, then watch CI. | Your OK |
+| 8 | **ISSUE-001 decision** | Either keep the accepted risk (moderate advisory in the migration tool, no upstream fix) or force patched `glob`/`minimatch` with npm `overrides` and re-run all tests. | Your decision |
+
+**Issues this phase:** ISSUE-033 🔴 open (containers stopped during README checks).
