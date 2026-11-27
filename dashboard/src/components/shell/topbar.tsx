@@ -36,14 +36,28 @@ function ThemeToggle() {
   );
 }
 
+/**
+ * Fixed-size live indicator. Its text and width NEVER change (a width change used to push
+ * the header buttons sideways on every 2 s refetch and make them flicker under the cursor,
+ * ISSUE-020). Sync activity is shown only by the dot, inside a fixed 8×8 box.
+ */
 export function LiveIndicator() {
-  const fetching = useIsFetching();
+  const fetching = useIsFetching() > 0;
   return (
-    <div className="flex items-center gap-2 rounded-full border bg-card px-2.5 py-1 text-[11px] text-muted-foreground shadow-card">
-      <span className="relative flex size-1.5 rounded-full bg-foreground live-dot text-foreground" />
+    <div
+      className="flex h-7 shrink-0 items-center gap-2 rounded-full border bg-card px-2.5 text-[11px] text-muted-foreground shadow-card"
+      title={fetching ? "Refreshing…" : "Auto-refresh every 2 seconds"}
+    >
+      <span className="relative flex size-2 items-center justify-center">
+        {fetching ? (
+          <span className="size-2 animate-spin rounded-full border border-foreground border-t-transparent" />
+        ) : (
+          <span className="live-dot relative size-1.5 rounded-full bg-foreground text-foreground" />
+        )}
+      </span>
       Live
       <span className="text-subtle">·</span>
-      <span className="tabular-nums">{fetching ? "syncing" : "2s"}</span>
+      <span className="tabular-nums">2s</span>
     </div>
   );
 }

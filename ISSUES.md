@@ -23,7 +23,8 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-016 | 5c | Charts misrepresented data (interpolated across idle gaps; bars re-animated every poll) | ✅ resolved |
 | ISSUE-017 | 5c | Chrome DevTools tool unusable (its profile was locked by another running browser) | ✅ worked around |
 | ISSUE-018 | 5c | **Bug (found by you):** a dead worker showed as "active" and "running" a job forever | ✅ resolved |
-| ISSUE-019 | 5d | **Bug:** a worker without the handler dead-lettered jobs other workers could run | ✅ resolved (uncommitted until 5d) |
+| ISSUE-019 | 5d | **Bug:** a worker without the handler dead-lettered jobs other workers could run | ✅ resolved |
+| ISSUE-020 | 5c | **UI bug (found by you):** "New job" and Live buttons flickered on hover | ✅ resolved |
 
 ---
 
@@ -160,3 +161,11 @@ Status: 🔴 open · ✅ resolved
 - **Impact:** in any mixed fleet (several teams or apps sharing queues), jobs would be dead-lettered or get the wrong retry budget, depending on which worker happened to pick them up.
 - **Fix:** the worker **releases** the job (claim undone, attempt counter restored, attempt row removed, re-enqueued via the outbox after 1 s) so a capable worker can take it. Dead-lettering happens only if no worker handled the type within `UNKNOWN_TYPE_GRACE_S` (600 s). Defaults are saved only by a worker that has the handler.
 - **Verified:** pytest 54/54. A new two-worker test shows a job released by a worker without the handler and then run by the "shop" worker with the shop's `@task(max_attempts=7)`; a separate test covers dead-lettering after the grace period.
+
+## ISSUE-020 — header buttons flickered on hover ✅ (found by you)
+- **Phase:** 5c review
+- **Symptom:** on the Jobs page, the "New job" button and the Live pill flickered, especially while hovering over "New job".
+- **Reproduced with measurements:** headless Chrome driven over the DevTools Protocol sampled the header every 100 ms for 10 s. The Live pill text alternated `Live · 2s` ↔ `Live · syncing`, its width jumped **86.7 px ↔ 113.2 px**, and the New job button's x-position jumped **1219.5 ↔ 1193 px** (4 moves in 10 s).
+- **Root cause:** a layout shift. The header actions are right-aligned, so every 2 s refetch widened the Live pill by 26.5 px and pushed the buttons left, then back. A button under a resting cursor slid out from under it and back, toggling its hover state on and off.
+- **Fix:** `LiveIndicator` has fixed text and size. Refresh activity is shown only by the dot (a tiny spinning ring inside a fixed 8×8 px box), with a tooltip "Refreshing…".
+- **Verified:** same probe after the fix: **0 moves** on Jobs over 15 s, **0 moves under load** (500-job smoke test running), and 0 moves on Schedules and Dead letter. One x-position and one pill width (88.7 px) throughout.
