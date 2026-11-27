@@ -356,4 +356,4 @@ Status: 🔴 open · ✅ resolved
   - the shop Docker image builds (npm 10.9.9; `npm ci` added 369 packages; `Image taskflow-shop:dev Built`)
   - CI shop job in a fresh copy with an **empty npm cache**: SDK build → `npm ci` (363 packages) → lint exit 0 → build exit 0
   - the installed SDK is a real directory identical to the built `dist`
-- **Not yet done:** the running shop container still uses the image built earlier. Restarting it on the new image (and running `scripts/e2e_shop.sh`) waits for your OK.
+- **Live check (with your OK):** the shop container runs the new image (container image ID = `taskflow-shop:dev` ID `sha256:6c746efc…`). `scripts/e2e_shop.sh` passed **5/5**: signup → welcome email, checkout → invoice with a signed callback, retries with backoff, unsigned requests rejected (401), and the shop's cron report.

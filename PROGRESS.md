@@ -387,6 +387,6 @@ ISSUE-025 ✅ (first counter event invisible to `increase()`), ISSUE-026 ✅ (Gr
   - ISSUE-031 (unlinted Python files)
   - ISSUE-032 (the shop's Docker image could no longer be built)
   - ISSUE-001 re-checked: still a moderate advisory with no upstream fix; CI fails only on high/critical
-- **Pending your OK:** restart the running shop container on the newly built image and run `scripts/e2e_shop.sh`.
+- **Shop on the new image (your OK):** `scripts/e2e_shop.sh` **5/5 passed**.
 
 **Issues this phase:** ISSUE-027, 028, 029, 030, 031, 032 ✅. ISSUE-001 re-checked.
