@@ -324,7 +324,8 @@ Started: 2026-11-27
 - ISSUE-027 and ISSUE-028 (found by the chaos run when Docker died) fixed.
 - **SDK compatibility (ISSUE-029, option A):** SDK built with TypeScript 5; `npm run test:compat` passes on TS 5.0 / 5.4 / 5.9 / 7.0.
 
-### Waiting for your decision
-- **B:** server linting (keep TS 7 + test type-checking, or TS 5 + ESLint).
+- **Server checks (your decision B):** keep TypeScript 7, **no ESLint** for the server. Strict type checking now also covers the **test files** (`npm run typecheck:test`, 12 files, 0 errors; a deliberate error was caught). Linting still exists elsewhere: Ruff (worker, chaos, bench) and ESLint (dashboard, shop).
+
+### Next (after your approval)
 - **C:** run the benchmarks (~5–8 min, shop worker paused).
 - Then: the CI workflow file.

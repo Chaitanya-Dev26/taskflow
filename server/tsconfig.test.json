@@ -1,0 +1,10 @@
+{
+  // Type-checks the tests as well as the source (tsconfig.json only covers src/).
+  // Unchecked tests let an API change silently break them (ISSUE-008).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "."
+  },
+  "include": ["src", "test", "vitest.config.ts"]
+}

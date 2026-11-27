@@ -94,6 +94,7 @@ Status: 🔴 open · ✅ resolved
 - **Symptom:** `relay.test.ts`: `AssertionError: expected undefined to be 'queued'` (3 tests).
 - **Root cause:** to support idempotent replays, `JobsRepo.create()` now returns `{ job, created }` instead of the row. These older tests still read `.state`/`.id` from the return value.
 - **Fix:** the tests now destructure `{ job }`. The production callers had already been updated (`tsc` doesn't check `test/`; noted for the CI typecheck in Phase 7).
+- **Follow-up (Phase 7, your decision B):** `server/tsconfig.test.json` + `npm run typecheck:test` now type-check all 12 test files too, so a change like this fails the type check immediately instead of only at test runtime. Verified: 0 errors; a deliberately wrong probe line was caught (`TS2322`).
 - **Verified:** vitest 63/63.
 
 ## ISSUE-009 — e2e script aborted silently under `pipefail` ✅
