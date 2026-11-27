@@ -36,13 +36,19 @@ class Heartbeat:
         self.log = get_logger(worker_id=worker_id)
 
     def start(self) -> None:
-        # Alive key BEFORE joining tf:workers, so the reaper never sees us without it.
+        # beat() sets the alive key BEFORE adding us to tf:workers (pipeline order), so the
+        # reaper never sees a registered worker without an alive key.
         self.beat()
-        self.redis.sadd("tf:workers", self.worker_id)
         self._thread.start()
 
     def beat(self) -> None:
-        self.redis.set(self.alive_key, "1", ex=self.ttl_s)
+        # Pipelined: refresh the alive key AND re-assert registration. Re-adding to tf:workers
+        # every beat means that after a Redis wipe, live workers re-register within one
+        # interval, so the reaper can still see them if they die later.
+        pipe = self.redis.pipeline(transaction=False)
+        pipe.set(self.alive_key, "1", ex=self.ttl_s)
+        pipe.sadd("tf:workers", self.worker_id)
+        pipe.execute()
         try:
             self.store.heartbeat(self.worker_id)
         except Exception as exc:  # noqa: BLE001 - Postgres hiccup must not stop the Redis beat

@@ -1,5 +1,6 @@
 import type { ErrorRequestHandler } from "express";
 import { ZodError } from "zod";
+import { IdempotencyConflictError } from "../db/jobs.js";
 import { ScheduleConflictError } from "../db/schedules.js";
 import { CronError } from "../lib/cron.js";
 import type { Logger } from "../lib/logger.js";
@@ -29,6 +30,10 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
     }
     if (err instanceof CronError) {
       res.status(400).json({ error: { code: "invalid_cron", message: err.message } });
+      return;
+    }
+    if (err instanceof IdempotencyConflictError) {
+      res.status(409).json({ error: { code: "idempotency_conflict", message: err.message } });
       return;
     }
     if (err instanceof ScheduleConflictError) {

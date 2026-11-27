@@ -45,7 +45,7 @@ export class Reaper {
     const ids = await this.redis.lrange(keys.processing(workerId), 0, -1);
     const jobs: Record<string, RecoveryOutcome> = {};
     for (const id of ids) {
-      jobs[id] = await this.recoverJob(id, workerId);
+      jobs[id] = await this.recoverJob(id, workerId, "heartbeat expired");
       // Remove each id only after its recovery is committed: a crash mid-reap just repeats it.
       await this.redis.lrem(keys.processing(workerId), 1, id);
     }
@@ -59,7 +59,33 @@ export class Reaper {
     return { workerId, jobs };
   }
 
-  private recoverJob(jobId: string, workerId: string): Promise<RecoveryOutcome> {
+  /**
+   * Postgres-side sweep: recover jobs stuck in `running` whose worker is gone according to
+   * POSTGRES (no row, marked dead/stopped, or no heartbeat for `staleAfterS`). This catches
+   * what the Redis-based reaper cannot see, e.g. a worker that died after Redis was wiped
+   * (its processing list no longer exists).
+   */
+  async sweepStaleRunning(staleAfterS: number): Promise<Record<string, RecoveryOutcome>> {
+    const { rows } = await this.db.query<{ id: string; worker_id: string }>(
+      `SELECT j.id, j.worker_id
+         FROM jobs j
+         LEFT JOIN workers w ON w.id = j.worker_id
+        WHERE j.state = 'running'
+          AND (w.id IS NULL
+               OR w.status IN ('dead', 'stopped')
+               OR w.last_heartbeat_at < now() - make_interval(secs => $1))
+        LIMIT 500`,
+      [staleAfterS],
+    );
+    const out: Record<string, RecoveryOutcome> = {};
+    for (const r of rows) {
+      out[r.id] = await this.recoverJob(r.id, r.worker_id, `no heartbeat in postgres for ${staleAfterS}s`);
+    }
+    if (rows.length) this.logger.warn({ jobs: out }, "recovered jobs stuck on stale workers (postgres sweep)");
+    return out;
+  }
+
+  recoverJob(jobId: string, workerId: string, reason: string): Promise<RecoveryOutcome> {
     return withTx(this.db, async (tx) => {
       const { rows } = await tx.query<{
         state: string;
@@ -78,7 +104,7 @@ export class Reaper {
 
       if (job.state === "running" && job.worker_id === workerId) {
         const outOfAttempts = job.attempts >= (job.max_attempts ?? DEFAULT_MAX_ATTEMPTS);
-        const error = `worker ${workerId} lost (heartbeat expired)`;
+        const error = `worker ${workerId} lost (${reason})`;
         await tx.query(
           `UPDATE jobs
               SET state = $2, last_error = $3, run_at = now(), worker_id = NULL,

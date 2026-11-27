@@ -9,9 +9,12 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-002 | 1 | Scaffolding script failed to write `server/src/api/routes/jobs.ts` | ✅ resolved |
 | ISSUE-003 | 1 | Worker lint/type findings (import order, line length, redundant cast) | ✅ resolved |
 | ISSUE-004 | 2 | Lint `SIM105` on a test that deliberately mimics a sloppy handler | ✅ resolved |
-| ISSUE-005 | 2 | `workers` table keeps rows for stopped/dead workers forever | 🔴 open (fix planned in Phase 4) |
+| ISSUE-005 | 2 | `workers` table keeps rows for stopped/dead workers forever | ✅ resolved (Phase 4) |
 | ISSUE-006 | 3 | Docker engine shut down mid-phase (`Docker Desktop is unable to start`) | ✅ resolved |
 | ISSUE-007 | 3 | First failover test passed without actually testing the standby | ✅ resolved |
+| ISSUE-008 | 4 | 3 relay tests failed after `jobs.create()` began returning `{ job, created }` | ✅ resolved |
+| ISSUE-009 | 4 | `e2e_hardening.sh` aborted silently in check 4 (`pipefail` + `[ ] && echo`) | ✅ resolved |
+| ISSUE-010 | 4 | Jobs recovered by the Postgres sweep were labelled "heartbeat expired" | ✅ resolved |
 
 ---
 
@@ -43,11 +46,13 @@ Status: 🔴 open · ✅ resolved
 - **Fix:** a targeted `# noqa: SIM105` with an explanation on that one line.
 - **Verified:** `ruff check` clean; `test_timeout_interrupts_handler_and_records_timed_out` passes in under 3 s.
 
-## ISSUE-005 — `workers` table grows without bound 🔴
+## ISSUE-005 — `workers` table grows without bound ✅
 - **Phase:** found in Phase 2 (end-to-end shutdown test)
 - **Symptom:** after restarts, `GET /v1/workers` lists many `stopped`/`dead` rows. Every process start creates a new worker id (`hostname-pid-random`).
 - **Root cause:** nothing ever removes old worker rows.
 - **Planned fix (Phase 4):** the coordinator prunes `stopped`/`dead` workers whose last heartbeat is older than a retention window (default 24 h). Job history keeps the `worker_id` string, so no data is lost.
+- **Fix (Phase 4):** `pruneWorkers()` in `server/src/coordinator/maintenance.ts` runs every 10 min on the leader (`WORKER_RETENTION_H`, default 24). Active workers are never pruned, however old their heartbeat.
+- **Verified:** `maintenance.test.ts › pruneWorkers` deletes old stopped/dead rows and keeps recent-stopped and active ones.
 
 ## ISSUE-006 — Docker engine stopped during Phase 3 end-to-end testing ✅
 - **Phase:** 3
@@ -64,3 +69,23 @@ Status: 🔴 open · ✅ resolved
 - **Root cause:** the test design. It also found the leader by grepping logs, which is ambiguous after restarts.
 - **Fix:** the test now (a) finds the leader by asking Postgres who holds the advisory lock (`pg_locks` ⨝ `pg_stat_activity` → client IP → container), (b) `docker stop`s the leader so it stays down, (c) waits until a *different* IP holds the lock, (d) checks that the new leader promotes and runs a delayed job, then (e) restarts the old leader, which rejoins as standby.
 - **Verified:** standby takeover in 1–2.25 s across runs (bounded by `LEADER_RETRY_MS=2000`).
+
+## ISSUE-008 — relay tests broke after an API change ✅
+- **Phase:** 4
+- **Symptom:** `relay.test.ts`: `AssertionError: expected undefined to be 'queued'` (3 tests).
+- **Root cause:** to support idempotent replays, `JobsRepo.create()` now returns `{ job, created }` instead of the row. These older tests still read `.state`/`.id` from the return value.
+- **Fix:** the tests now destructure `{ job }`. The production callers had already been updated (`tsc` doesn't check `test/`; noted for the CI typecheck in Phase 7).
+- **Verified:** vitest 63/63.
+
+## ISSUE-009 — e2e script aborted silently under `pipefail` ✅
+- **Phase:** 4
+- **Symptom:** `scripts/e2e_hardening.sh` printed `== 4. …` and exited with no `FAIL` message.
+- **Root cause:** `C=$(docker ps | while read c; do [ … ] && echo "$c"; done)`. When the *last* container doesn't match, the loop's status is 1. With `set -o pipefail`, the command substitution fails and `set -e` exits.
+- **Fix:** `if …; then echo; fi` inside the loop, `|| true` on the pipeline, and an explicit `FAIL: no container` check.
+- **Verified:** the script passes all 4 checks.
+
+## ISSUE-010 — misleading recovery reason ✅
+- **Phase:** 4
+- **Symptom:** a job recovered by the Postgres sweep showed `worker … lost (heartbeat expired)`, the Redis reaper's wording, which would mislead someone debugging.
+- **Fix:** `Reaper.recoverJob()` takes a `reason`. The sweep records `no heartbeat in postgres for 60s`.
+- **Verified:** `maintenance.test.ts` asserts the new message.

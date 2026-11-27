@@ -35,7 +35,10 @@ function fakeRepo(): JobsRepo & { created: NewJob[] } {
         schedule_id: null,
       };
       rows.set(row.id, row);
-      return row;
+      return { job: row, created: true };
+    },
+    async cancel() {
+      return { ok: false, reason: "not_found" };
     },
     async get(id) {
       const row = rows.get(id);
@@ -138,5 +141,15 @@ describe("GET /v1/jobs/:id", () => {
     const res = await http.get(`/v1/jobs/${created.body.job.id}`).set("x-api-key", KEY);
     expect(res.status).toBe(200);
     expect(res.body.job.type).toBe("noop");
+  });
+});
+
+describe("Idempotency-Key header validation", () => {
+  it("rejects the reserved sched: prefix and over-long keys", async () => {
+    const { http } = app();
+    const r1 = await http.post("/v1/jobs").set("x-api-key", KEY).set("idempotency-key", "sched:x").send({ type: "noop" });
+    expect(r1.status).toBe(400);
+    const r2 = await http.post("/v1/jobs").set("x-api-key", KEY).set("idempotency-key", "k".repeat(201)).send({ type: "noop" });
+    expect(r2.status).toBe(400);
   });
 });

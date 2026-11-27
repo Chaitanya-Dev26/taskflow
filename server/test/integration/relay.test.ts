@@ -24,7 +24,7 @@ beforeEach(async () => resetState(db, redis));
 
 describe("jobs repo + outbox", () => {
   it("writes the job and its outbox row in one transaction", async () => {
-    const job = await createJobsRepo(db).create({ type: "noop", queue: "high", payload: { a: 1 } });
+    const { job } = await createJobsRepo(db).create({ type: "noop", queue: "high", payload: { a: 1 } });
     expect(job.state).toBe("queued");
     const { rows } = await db.query("SELECT job_id, queue, target FROM outbox");
     expect(rows).toEqual([{ job_id: job.id, queue: "high", target: "ready" }]);
@@ -36,9 +36,9 @@ describe("OutboxRelay", () => {
 
   it("moves outbox rows into the right Redis queues, FIFO, and empties the outbox", async () => {
     const repo = createJobsRepo(db);
-    const a = await repo.create({ type: "noop", queue: "default", payload: {} });
-    const b = await repo.create({ type: "noop", queue: "default", payload: {} });
-    const c = await repo.create({ type: "noop", queue: "low", payload: {} });
+    const { job: a } = await repo.create({ type: "noop", queue: "default", payload: {} });
+    const { job: b } = await repo.create({ type: "noop", queue: "default", payload: {} });
+    const { job: c } = await repo.create({ type: "noop", queue: "low", payload: {} });
 
     const n = await relay().drainBatch();
     expect(n).toBe(3);
@@ -68,7 +68,7 @@ describe("OutboxRelay", () => {
     const r = new OutboxRelay(db, redis, TEST_DB_URL, logger, { pollMs: 60_000, batchSize: 100 });
     await r.start();
     try {
-      const job = await createJobsRepo(db).create({ type: "noop", queue: "default", payload: {} });
+      const { job } = await createJobsRepo(db).create({ type: "noop", queue: "default", payload: {} });
       const deadline = Date.now() + 2000;
       while (Date.now() < deadline && (await redis.llen(keys.queue("default"))) === 0) {
         await new Promise((res) => setTimeout(res, 20));

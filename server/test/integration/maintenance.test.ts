@@ -1,0 +1,106 @@
+import { Redis } from "ioredis";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { RedisRebuilder, StaleQueueReconciler, pruneWorkers } from "../../src/coordinator/maintenance.js";
+import { Reaper } from "../../src/coordinator/reaper.js";
+import { createPool } from "../../src/db/pool.js";
+import { createLogger } from "../../src/lib/logger.js";
+import { keys } from "../../src/redis/keys.js";
+import { TEST_DB_URL, TEST_REDIS_URL, insertJob, resetState, setupTestDb } from "./helpers.js";
+
+let db: ReturnType<typeof createPool>;
+let redis: Redis;
+const logger = createLogger("test", "silent");
+
+beforeAll(async () => {
+  await setupTestDb();
+  db = createPool(TEST_DB_URL, 5);
+  redis = new Redis(TEST_REDIS_URL);
+});
+afterAll(async () => {
+  await db.end();
+  await redis.quit();
+});
+beforeEach(async () => resetState(db, redis));
+
+const outbox = async () =>
+  (await db.query<{ job_id: string; target: string }>(`SELECT job_id, target FROM outbox ORDER BY id`)).rows;
+
+describe("RedisRebuilder", () => {
+  it("rebuilds every waiting job from Postgres when tf:epoch is missing, then is a no-op", async () => {
+    const queued = await insertJob(db, { state: "queued" });
+    const retrying = await insertJob(db, { state: "retrying" });
+    const scheduled = await insertJob(db, { state: "scheduled", run_at: new Date(Date.now() + 3_600_000) });
+    await insertJob(db, { state: "running", worker_id: "w" });
+    await insertJob(db, { state: "succeeded" });
+    await db.query(`UPDATE queues SET paused = true WHERE name = 'low'`);
+
+    const rb = new RedisRebuilder(db, redis, logger);
+    expect(await rb.ensureEpoch()).toBe(3);
+    const rows = Object.fromEntries((await outbox()).map((r) => [r.job_id, r.target]));
+    expect(rows).toEqual({ [queued]: "ready", [retrying]: "ready", [scheduled]: "delayed" });
+    expect(await redis.exists(keys.epoch)).toBe(1);
+    expect(await redis.smembers(keys.paused)).toEqual(["low"]);
+
+    expect(await rb.ensureEpoch()).toBeNull();
+    expect(await outbox()).toHaveLength(3);
+  });
+});
+
+describe("Postgres-side sweep (stale running jobs)", () => {
+  async function worker(id: string, heartbeatAgoS: number, status = "active") {
+    await db.query(
+      `INSERT INTO workers (id, hostname, pid, queues, status, last_heartbeat_at)
+       VALUES ($1, 'h', 1, '{default}', $2, now() - make_interval(secs => $3))`,
+      [id, status, heartbeatAgoS],
+    );
+  }
+  async function running(workerId: string) {
+    const id = await insertJob(db, { state: "running", attempts: 1, max_attempts: 3, worker_id: workerId });
+    await db.query(`INSERT INTO job_attempts (job_id, attempt_no, worker_id) VALUES ($1, 1, $2)`, [id, workerId]);
+    return id;
+  }
+
+  it("recovers jobs whose worker is stale, dead or unknown; leaves healthy ones alone", async () => {
+    await worker("fresh", 2);
+    await worker("stale", 120);
+    await worker("dead", 1, "dead");
+    const ok = await running("fresh");
+    const a = await running("stale");
+    const b = await running("dead");
+    const c = await running("ghost"); // no workers row at all
+
+    const out = await new Reaper(db, redis, logger).sweepStaleRunning(60);
+    expect(out).toEqual({ [a]: "requeued", [b]: "requeued", [c]: "requeued" });
+    const { rows } = await db.query(`SELECT state FROM jobs WHERE id = $1`, [ok]);
+    expect(rows[0].state).toBe("running");
+    const lost = await db.query(`SELECT error FROM job_attempts WHERE outcome = 'lost'`);
+    expect(lost.rows).toHaveLength(3);
+    expect(lost.rows[0].error).toContain("no heartbeat in postgres for 60s");
+  });
+});
+
+describe("StaleQueueReconciler", () => {
+  it("re-enqueues only long-waiting jobs that have no pending outbox row", async () => {
+    const old = await insertJob(db, { state: "queued", run_at: new Date(Date.now() - 3_600_000) });
+    await insertJob(db, { state: "queued" }); // recent: just waiting its turn
+    const oldWithOutbox = await insertJob(db, { state: "retrying", run_at: new Date(Date.now() - 3_600_000) });
+    await db.query(`INSERT INTO outbox (job_id, queue, target, run_at) VALUES ($1, 'default', 'ready', now())`, [oldWithOutbox]);
+
+    expect(await new StaleQueueReconciler(db, logger, 600).reconcile()).toBe(1);
+    expect((await outbox()).map((r) => r.job_id)).toEqual([oldWithOutbox, old]);
+  });
+});
+
+describe("pruneWorkers (ISSUE-005)", () => {
+  it("deletes only stopped/dead workers past retention", async () => {
+    await db.query(`
+      INSERT INTO workers (id, hostname, pid, queues, status, last_heartbeat_at) VALUES
+        ('old-stopped', 'h', 1, '{}', 'stopped', now() - interval '2 days'),
+        ('old-dead',    'h', 1, '{}', 'dead',    now() - interval '2 days'),
+        ('new-stopped', 'h', 1, '{}', 'stopped', now() - interval '1 hour'),
+        ('old-active',  'h', 1, '{}', 'active',  now() - interval '2 days')`);
+    expect(await pruneWorkers(db, 24)).toBe(2);
+    const { rows } = await db.query(`SELECT id FROM workers ORDER BY id`);
+    expect(rows.map((r) => r.id)).toEqual(["new-stopped", "old-active"]);
+  });
+});

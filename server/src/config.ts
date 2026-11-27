@@ -15,6 +15,11 @@ const EnvSchema = z.object({
   REAPER_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
   SCHEDULER_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
   LEADER_RETRY_MS: z.coerce.number().int().positive().default(2000),
+  EPOCH_CHECK_MS: z.coerce.number().int().positive().default(1000),
+  STALE_RUNNING_AFTER_S: z.coerce.number().int().positive().default(60),
+  RECONCILE_INTERVAL_MS: z.coerce.number().int().positive().default(300_000),
+  RECONCILE_AFTER_S: z.coerce.number().int().positive().default(600),
+  WORKER_RETENTION_H: z.coerce.number().int().positive().default(24),
 });
 
 export type Config = z.infer<typeof EnvSchema>;

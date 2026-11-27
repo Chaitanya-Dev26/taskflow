@@ -15,6 +15,7 @@ export interface InsertJob {
   delayMs?: number | null;
   idempotencyKey?: string | null;
   scheduleId?: string | null;
+  idempotencyFingerprint?: string | null;
 }
 
 /**
@@ -29,9 +30,10 @@ export async function insertJobWithOutbox(tx: Tx, job: InsertJob): Promise<JobRo
     `WITH t AS (
        SELECT COALESCE($6::timestamptz, now() + make_interval(secs => COALESCE($7::float8, 0) / 1000.0)) AS run_at
      )
-     INSERT INTO jobs (type, queue, payload, max_attempts, timeout_s, run_at, state, idempotency_key, schedule_id)
+     INSERT INTO jobs (type, queue, payload, max_attempts, timeout_s, run_at, state,
+                       idempotency_key, schedule_id, idempotency_fingerprint)
      SELECT $1, $2, $3, $4, $5, t.run_at,
-            CASE WHEN t.run_at > now() THEN 'scheduled' ELSE 'queued' END, $8, $9
+            CASE WHEN t.run_at > now() THEN 'scheduled' ELSE 'queued' END, $8, $9, $10
        FROM t
      ON CONFLICT (idempotency_key) DO NOTHING
      RETURNING ${JOB_COLUMNS}`,
@@ -45,6 +47,7 @@ export async function insertJobWithOutbox(tx: Tx, job: InsertJob): Promise<JobRo
       job.delayMs ?? null,
       job.idempotencyKey ?? null,
       job.scheduleId ?? null,
+      job.idempotencyFingerprint ?? null,
     ],
   );
   const row = rows[0];

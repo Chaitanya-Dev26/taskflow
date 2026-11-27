@@ -7,7 +7,7 @@ Status legend: ⏳ in progress · ✅ completed · ⬜ not started
 | 1 | Walking skeleton | ✅ |
 | 2 | Reliability (retries, DLQ, timeouts, heartbeats, reaper, graceful shutdown) | ✅ |
 | 3 | Scheduling (delays, weighted priorities, pause, cron, leader election) | ✅ |
-| 4 | Hardening (idempotency, cancel, Redis-wipe rebuild, PG sweep) | ⬜ |
+| 4 | Hardening (idempotency, cancel, Redis-wipe rebuild, PG sweep) | ✅ |
 | 5 | Next.js dashboard, SDKs, HTTP target mode, example shop, callbacks | ⬜ |
 | 6 | Metrics, Grafana, structured logs | ⬜ |
 | 7 | Chaos suite, benchmarks, CI | ⬜ |
@@ -115,3 +115,34 @@ ISSUE-004 ✅, ISSUE-005 🔴 (worker-row pruning, scheduled for Phase 4).
 
 ### Issues
 ISSUE-006 ✅ (Docker engine stopped; you restarted it), ISSUE-007 ✅ (the failover test now really exercises the standby).
+
+---
+
+## Phase 4 — Hardening ✅
+**Completed:** 2026-11-27
+
+### What was built
+- **Idempotency keys:** the `Idempotency-Key` header on `POST /v1/jobs`.
+  - A repeated identical request returns **200** + `Idempotent-Replayed: true` with the original job.
+  - Re-using a key with a *different* request returns **409** `idempotency_conflict`. Requests are compared by a SHA-256 fingerprint of key-order-independent JSON, stored in `jobs.idempotency_fingerprint`.
+  - Concurrent duplicates are resolved by the UNIQUE index, so exactly one job is created.
+  - The `sched:` prefix is reserved for the cron scheduler.
+- **Cancel:** `POST /v1/jobs/:id/cancel` for `scheduled`/`queued`/`retrying` jobs; 409 for running or finished ones. Ids already in Redis are skipped at claim time. `retry` can revive a cancelled job.
+- **Redis wipe recovery (`RedisRebuilder`):** a 1 s leader loop. If `tf:epoch` is missing, every waiting job (`queued`/`retrying`/`scheduled`) gets an outbox row again (ready or delayed by `run_at`), `tf:paused` is re-synced, and the epoch is rewritten.
+- **Heartbeats re-register:** each beat pipelines `SET tf:alive EX` + `SADD tf:workers`, so live workers reappear in the registry within one interval after a wipe.
+- **Postgres-side sweep:** recovers `running` jobs whose worker, according to Postgres, is missing, dead/stopped, or has had no heartbeat for `STALE_RUNNING_AFTER_S` (60 s). This covers a worker dying *after* a Redis wipe, when no processing list exists for the reaper to find.
+- **Stale-queue reconciler:** every 5 min, it re-enqueues jobs that have been due for more than 10 min, never started, and have no pending outbox row. This covers partial Redis data loss (the AOF fsync window) when the epoch survived. The trade-off (harmless duplicate ids under very long backlogs) is documented in the code.
+- **ISSUE-005 fixed:** stopped/dead worker rows are pruned after 24 h.
+- Migration 4: `idempotency_fingerprint`, plus partial indexes for the sweep (`running` by worker) and the reconciler (waiting by `run_at`).
+
+### Verification
+| Check | Result |
+|---|---|
+| `tsc` · `ruff` · `mypy --strict` | ✅ clean |
+| `vitest` | ✅ **63/63**. New: fingerprint key-order independence; idempotent replay (200 + header, one outbox row); a different body → 409; **10 concurrent same-key requests → exactly 1 job**; reserved prefix/length → 400; cancel + retry-after-cancel; cancel running/finished → 409; rebuild (correct ready/delayed targets, running/finished excluded, paused re-synced, second call no-op); PG sweep (stale/dead/unknown worker recovered, healthy untouched); reconciler (only old jobs without outbox rows); worker pruning |
+| `pytest` | ✅ **31/31**. New: a cancelled job whose id is still in Redis never runs; **heartbeat re-registers after FLUSHDB** |
+| `scripts/e2e_hardening.sh` (new) | ✅ idempotency (same id; different body 409) · a cancelled delayed job stays cancelled · **`FLUSHALL` during submission of 420 jobs (incl. delayed and retrying) → 420/420 succeeded**; the coordinator logged `redis epoch missing: rebuilt queues from postgres` (129–211 jobs requeued across runs) · **`FLUSHALL` then `kill -9` the worker mid-job → the Postgres sweep recovered it; succeeded 65 s after the kill** (60 s staleness + sweep interval) |
+| Regression | ✅ `e2e_scheduling.sh` (standby takeover 2 s) and `smoke.py --jobs 300` pass |
+
+### Issues
+ISSUE-005 ✅ (fixed in this phase), ISSUE-008 ✅, ISSUE-009 ✅, ISSUE-010 ✅.

@@ -29,6 +29,14 @@ export const CreateJobBody = z
   });
 export type CreateJobBody = z.infer<typeof CreateJobBody>;
 
+/** Client-supplied idempotency key. The `sched:` prefix is reserved for the cron scheduler. */
+export const IdempotencyKeyHeader = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine((k) => !k.startsWith("sched:"), { message: 'Idempotency-Key may not start with "sched:" (reserved)' })
+  .optional();
+
 export const JobIdParams = z.object({ id: z.uuid() });
 
 export const ListJobsQuery = z.object({

@@ -5,6 +5,7 @@ import { createLogger } from "../lib/logger.js";
 import { createRedis } from "../redis/client.js";
 import { LuaScript } from "../redis/scripts.js";
 import { LeaderElector } from "./leader.js";
+import { RedisRebuilder, StaleQueueReconciler, pruneWorkers } from "./maintenance.js";
 import { IntervalLoop } from "./loop.js";
 import { Promoter } from "./promoter.js";
 import { Reaper } from "./reaper.js";
@@ -23,12 +24,18 @@ const relay = new OutboxRelay(db, redis, config.DATABASE_URL, logger, {
 const promoter = new Promoter(redis, LuaScript.load(config.LUA_DIR, "promote.lua"));
 const reaper = new Reaper(db, redis, logger);
 const scheduler = new Scheduler(db, logger);
+const rebuilder = new RedisRebuilder(db, redis, logger);
+const reconciler = new StaleQueueReconciler(db, logger, config.RECONCILE_AFTER_S);
 
 const loops = [
   new IntervalLoop("promoter", config.PROMOTER_INTERVAL_MS, () => promoter.promoteDue(), logger),
   new IntervalLoop("reaper", config.REAPER_INTERVAL_MS, () => reaper.reapDeadWorkers(), logger),
   new IntervalLoop("scheduler", config.SCHEDULER_INTERVAL_MS, () => scheduler.fireDue(), logger),
   new IntervalLoop("queue-sync", 5000, () => syncPausedToRedis(db, redis), logger),
+  new IntervalLoop("redis-epoch", config.EPOCH_CHECK_MS, () => rebuilder.ensureEpoch(), logger),
+  new IntervalLoop("pg-sweep", config.REAPER_INTERVAL_MS, () => reaper.sweepStaleRunning(config.STALE_RUNNING_AFTER_S), logger),
+  new IntervalLoop("reconciler", config.RECONCILE_INTERVAL_MS, () => reconciler.reconcile(), logger),
+  new IntervalLoop("worker-prune", 600_000, () => pruneWorkers(db, config.WORKER_RETENTION_H), logger),
 ];
 
 const elector = new LeaderElector(config.DATABASE_URL, logger, {
@@ -55,5 +62,5 @@ await elector.acquire((reason) => void shutdown(`leadership lost: ${reason}`, 1)
 if (!shuttingDown) {
   await relay.start();
   loops.forEach((l) => l.start());
-  logger.info("coordinator is leader (relay, promoter, reaper, scheduler, queue-sync running)");
+  logger.info({ loops: loops.length + 1 }, "coordinator is leader; all loops running");
 }

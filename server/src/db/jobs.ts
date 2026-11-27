@@ -69,6 +69,16 @@ export interface WorkerRow {
   heartbeat_age_s: number;
 }
 
+export class IdempotencyConflictError extends Error {}
+
+export interface CreateResult {
+  job: JobRow;
+  /** false = the idempotency key was already used by an identical request; `job` is that job. */
+  created: boolean;
+}
+
+export type CancelResult = { ok: true; job: JobRow } | { ok: false; reason: "not_found" | "invalid_state"; state?: JobState };
+
 export type RetryResult = { ok: true } | { ok: false; reason: "not_found" | "invalid_state"; state?: JobState };
 
 export interface JobDetail extends JobRow {
@@ -78,7 +88,9 @@ export interface JobDetail extends JobRow {
 
 /** Data-access boundary for jobs; the API depends on this interface (easy to fake in tests). */
 export interface JobsRepo {
-  create(job: NewJob): Promise<JobRow>;
+  create(job: NewJob): Promise<CreateResult>;
+  /** Cancel a job that has not started (scheduled / queued / retrying). */
+  cancel(id: string): Promise<CancelResult>;
   get(id: string): Promise<JobDetail | null>;
   list(filter: JobFilter, limit: number, cursor?: string): Promise<Page<JobRow>>;
   /** Re-queue a dead/cancelled job, granting `extraAttempts` more attempts. */
@@ -99,8 +111,35 @@ export function createJobsRepo(db: Db): JobsRepo {
     async create(job) {
       // Job row + outbox row in ONE transaction: either both exist or neither does.
       const row = await withTx(db, (tx) => insertJobWithOutbox(tx, job));
-      if (!row) throw new Error("job insert unexpectedly skipped (idempotency conflict)");
-      return row;
+      if (row) return { job: row, created: true };
+      // Idempotency key already used: return the original job if the request matches.
+      const { rows } = await db.query<JobRow & { idempotency_fingerprint: string | null }>(
+        `SELECT ${JOB_COLUMNS}, idempotency_fingerprint FROM jobs WHERE idempotency_key = $1`,
+        [job.idempotencyKey],
+      );
+      const existing = rows[0];
+      if (!existing) throw new Error("idempotency conflict but no existing job found");
+      const { idempotency_fingerprint: fp, ...existingJob } = existing;
+      if (fp !== (job.idempotencyFingerprint ?? null)) {
+        throw new IdempotencyConflictError(
+          `Idempotency-Key "${job.idempotencyKey}" was already used with a different request`,
+        );
+      }
+      return { job: existingJob, created: false };
+    },
+
+    async cancel(id) {
+      const { rows } = await db.query<JobRow>(
+        `UPDATE jobs SET state = 'cancelled', finished_at = now()
+          WHERE id = $1 AND state IN ('scheduled', 'queued', 'retrying')
+          RETURNING ${JOB_COLUMNS}`,
+        [id],
+      );
+      if (rows[0]) return { ok: true, job: rows[0] };
+      const cur = await db.query<{ state: JobState }>(`SELECT state FROM jobs WHERE id = $1`, [id]);
+      return cur.rows[0]
+        ? { ok: false, reason: "invalid_state", state: cur.rows[0].state }
+        : { ok: false, reason: "not_found" };
     },
 
     async get(id) {

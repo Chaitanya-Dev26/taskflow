@@ -193,3 +193,50 @@ describe("queues API", () => {
     expect((await post("/v1/queues/nope/pause")).status).toBe(400);
   });
 });
+
+describe("idempotency keys", () => {
+  const send = (key: string, body: object) =>
+    http.post("/v1/jobs").set("x-api-key", KEY).set("idempotency-key", key).send(body);
+
+  it("returns the original job (200 + Idempotent-Replayed) for a repeated identical request", async () => {
+    const first = await send("order-42-email", { type: "send_email", payload: { to: "a@b.c", n: 1 } });
+    // Same request, different key order in the JSON: still the same fingerprint.
+    const again = await send("order-42-email", { payload: { n: 1, to: "a@b.c" }, type: "send_email" });
+    expect(first.status).toBe(202);
+    expect(again.status).toBe(200);
+    expect(again.headers["idempotent-replayed"]).toBe("true");
+    expect(again.body.job.id).toBe(first.body.job.id);
+    const { rows } = await db.query(`SELECT count(*)::int AS n FROM outbox`);
+    expect(rows[0].n).toBe(1);
+  });
+
+  it("rejects reusing a key with a different request (409)", async () => {
+    await send("k1", { type: "send_email", payload: { to: "a@b.c" } });
+    const res = await send("k1", { type: "send_email", payload: { to: "someone-else@b.c" } });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("idempotency_conflict");
+  });
+
+  it("handles concurrent duplicates: exactly one job is created", async () => {
+    const results = await Promise.all(Array.from({ length: 10 }, () => send("race", { type: "noop" })));
+    expect(new Set(results.map((r) => r.body.job.id)).size).toBe(1);
+    expect(results.filter((r) => r.status === 202)).toHaveLength(1);
+  });
+});
+
+describe("cancel", () => {
+  it("cancels a waiting job; a cancelled job can be retried", async () => {
+    const id = (await post("/v1/jobs", { type: "noop", delay_ms: 60_000 })).body.job.id;
+    const res = await post(`/v1/jobs/${id}/cancel`);
+    expect(res.status).toBe(200);
+    expect(res.body.job.state).toBe("cancelled");
+    expect((await post(`/v1/jobs/${id}/retry`)).body.job.state).toBe("queued");
+  });
+
+  it("refuses to cancel running or finished jobs (409)", async () => {
+    const running = await insertJob(db, { state: "running" });
+    const done = await insertJob(db, { state: "succeeded" });
+    expect((await post(`/v1/jobs/${running}/cancel`)).status).toBe(409);
+    expect((await post(`/v1/jobs/${done}/cancel`)).status).toBe(409);
+  });
+});

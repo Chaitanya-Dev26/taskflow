@@ -15,7 +15,20 @@ curl -s -X POST localhost:8080/v1/jobs \
 curl -s localhost:8080/v1/jobs/<id> -H 'X-API-Key: dev-secret-key'
 
 python3 scripts/smoke.py --jobs 300   # end-to-end check
+./scripts/e2e_scheduling.sh           # delays, pause, cron, leader failover
+./scripts/e2e_hardening.sh            # idempotency, cancel, Redis FLUSHALL, worker death
 ```
+
+## What it survives (each one tested end to end)
+| Failure | What happens |
+|---|---|
+| `kill -9` a worker mid-job | Its heartbeat expires; the reaper requeues the job (attempt marked `lost`) |
+| Worker crashes between taking a job id and claiming it | The reaper restores the id from the dead worker's processing list |
+| `FLUSHALL` on Redis during load | The coordinator sees `tf:epoch` missing and rebuilds every queue from Postgres |
+| Worker dies *after* Redis was wiped | The Postgres-side sweep finds `running` jobs on workers with stale heartbeats |
+| Leader coordinator dies | A standby takes the Postgres advisory lock within ~2 s |
+| Duplicate ids in Redis | Claims are a conditional `UPDATE`, so duplicates are skipped |
+| Client retries a submit | The `Idempotency-Key` header returns the original job |
 
 ## How a job flows
 1. `POST /v1/jobs` writes the job **and** an outbox row in one Postgres transaction.
