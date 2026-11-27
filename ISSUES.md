@@ -25,6 +25,9 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-018 | 5c | **Bug (found by you):** a dead worker showed as "active" and "running" a job forever | ✅ resolved |
 | ISSUE-019 | 5d | **Bug:** a worker without the handler dead-lettered jobs other workers could run | ✅ resolved |
 | ISSUE-020 | 5c | **UI bug (found by you):** "New job" and Live buttons flickered on hover | ✅ resolved |
+| ISSUE-021 | 5d | **Bug:** HTTP-target job dead-lettered when picked up by a worker with a different network policy | ✅ resolved |
+| ISSUE-022 | 5d | Intermittent test failure: `test_adhoc_target_url_success_is_signed_and_result_stored` (1 in 8 full runs) | 🔴 open (not reproduced; hunt in Phase 7) |
+| ISSUE-023 | 5d | Shop bug: idempotency key reused across restarts, so a new order got an old order's finished job | ✅ resolved |
 
 ---
 
@@ -169,3 +172,34 @@ Status: 🔴 open · ✅ resolved
 - **Root cause:** a layout shift. The header actions are right-aligned, so every 2 s refetch widened the Live pill by 26.5 px and pushed the buttons left, then back. A button under a resting cursor slid out from under it and back, toggling its hover state on and off.
 - **Fix:** `LiveIndicator` has fixed text and size. Refresh activity is shown only by the dot (a tiny spinning ring inside a fixed 8×8 px box), with a tooltip "Refreshing…".
 - **Verified:** same probe after the fix: **0 moves** on Jobs over 15 s, **0 moves under load** (500-job smoke test running), and 0 moves on Schedules and Dead letter. One x-position and one pill width (88.7 px) throughout.
+
+## ISSUE-021 — an HTTP-target job is runnable by EVERY worker, but not every worker can reach the target ✅
+- **Phase:** 5d (shop end-to-end test)
+- **Symptom:** checkout of the flaky product: attempts 1–2 → `HTTP 503` (expected), attempt 3 → `UnsafeUrlError: refusing to call private/reserved address 172.25.0.11` → **dead**, although attempt 3 should have succeeded.
+- **Root cause:** HTTP-target jobs can be claimed by any worker. Attempt 3 happened to land on the *shop's* worker, which (unlike the core workers) was not configured with `ALLOW_PRIVATE_TARGETS=true`. The SSRF guard then correctly refused, and that refusal is a permanent error. A fleet where workers differ in network access or policy will randomly fail HTTP-target jobs.
+- **Running the shop without Docker (your request) makes this certain to happen:** the shop runs on the Mac at `localhost:3200`. The Docker workers reach it only as `host.docker.internal:3200`, a name the Mac itself cannot resolve (`gaierror: nodename nor servname provided`). So whichever URL the shop gives, one group of workers can't reach it.
+- **Status (then):** the shop containers were removed at your request while you decided.
+- **Decision (yours):** run the shop in Docker **and** add worker roles.
+- **Fix:**
+  1. *Config:* the shop worker now has the same network policy as every other worker (`ALLOW_PRIVATE_TARGETS`, `TASKFLOW_SIGNING_SECRET`).
+  2. *Worker roles (new TaskFlow feature):* `WORKER_HTTP_TARGETS=false` / `taskflow-worker --no-http-targets`. A worker without the HTTP role **releases** HTTP-target jobs (attempt not used, no defaults saved) for workers that have it. It is dead-lettered only if no HTTP-capable worker picks the job up within the grace period. This uses the same release mechanism as ISSUE-019. The shop's worker runs with the role off.
+- **Verified:**
+  - pytest 57/57. 3 new tests: release to a capable worker (no request sent to the target by the non-HTTP worker, then one request by the capable worker); dead-letter after grace; Python jobs still run on a non-HTTP worker.
+  - `e2e_shop.sh` passed 5 runs in a row.
+  - Across those runs, **24/24 invoice attempts ran on core workers and 0 on the shop worker**. The shop worker logged 9 releases (`does not run HTTP-target jobs (http_targets off)`).
+  - The only dead `make_invoice` job dates from 13:09:37, before the fix.
+
+## ISSUE-022 — one intermittent worker-test failure 🔴 (not reproduced yet)
+- **Phase:** 5d (while adding worker roles)
+- **Symptom:** in 1 of 8 full `pytest` runs, `test_adhoc_target_url_success_is_signed_and_result_stored` failed. The captured log shows the worker's claim matched no row (`skipped id (duplicate, cancelled or finished)`), so the job never ran. That run was also slower (14.6 s vs ~8 s).
+- **Not reproduced:** the test passed alone 3/3, and the full suite passed 7 more times in a row (57/57).
+- **Hypotheses to check:** (a) something else touching the shared test database or Redis DB 15 at the same moment; (b) a timing edge between the job's `run_at` and the claim's `now()`; (c) leftover state from an earlier test.
+- **Plan:** Phase 7 CI will run the suite repeatedly (e.g. 20×) with extra diagnostics in the claim-skip path to find the real cause. It stays 🔴 until it's understood. I won't mark it fixed just because it stopped showing up.
+
+## ISSUE-023 — the shop reused idempotency keys across restarts ✅ (bug in the example app)
+- **Phase:** 5d
+- **Symptom:** after the shop restarted, a new order `ORD-0001` stayed "pending" forever, while TaskFlow reported its job as `succeeded`.
+- **Root cause:** the shop numbered orders from an in-memory counter (restarting at `ORD-0001`) and used `invoice:ORD-0001` as the idempotency key. With the same key **and** the same body, TaskFlow correctly returned the *previous run's* finished job (`200 Idempotent-Replayed`), so the new order was never invoiced. TaskFlow behaved as specified; the client chose non-unique keys.
+- **Fix:** each order has a random `uid` (UUID). The key is `invoice:<uid>`, while the display number stays `ORD-0001`. The `welcome:<email>` key stays as it is on purpose: one welcome email per email address, ever.
+- **Lesson (worth putting in the docs):** idempotency keys must be unique for the *lifetime of the data*, not just within one process run.
+- **Verified:** `e2e_shop.sh` passes repeatedly across shop restarts.

@@ -9,6 +9,10 @@ A fault-tolerant background job system: a small, inspectable Sidekiq/Celery. App
 docker compose up -d --build --scale worker=2
 open http://localhost:3100            # dashboard
 
+# Optional: the example customer app that integrates TaskFlow
+docker compose --profile example up -d --build --scale worker=2
+open http://localhost:3200            # Monochrome Goods shop
+
 curl -s -X POST localhost:8080/v1/jobs \
   -H 'X-API-Key: dev-secret-key' -H 'Content-Type: application/json' \
   -d '{"type":"send_email","payload":{"to":"ada@example.com"}}'

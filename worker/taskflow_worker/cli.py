@@ -25,11 +25,18 @@ def main(argv: list[str] | None = None) -> None:
         "--queues",
         help='Queues and weights, e.g. "high:6,default:3,low:1" (the default)',
     )
+    parser.add_argument(
+        "--no-http-targets",
+        action="store_true",
+        help="Worker role: run only Python handlers; leave HTTP-target jobs to other workers",
+    )
     args = parser.parse_args(argv)
 
     settings = Settings.from_env()
     if args.queues:
         settings.queues = parse_queues(args.queues)
+    if args.no_http_targets:
+        settings.http_targets = False
     configure_logging(settings.log_level)
 
     # Like celery/rq: make the current directory importable so `--tasks myapp.tasks` works.

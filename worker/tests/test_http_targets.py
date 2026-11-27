@@ -12,6 +12,7 @@ import psycopg
 import pytest
 import redis
 
+from taskflow_worker.registry import Registry, TaskSpec
 from taskflow_worker.runtime import Worker
 from taskflow_worker.signing import signature_header, verify_signature
 from taskflow_worker.ssrf import UnsafeUrlError, assert_safe_url, is_blocked_address
@@ -208,3 +209,59 @@ def test_private_target_blocked_by_default(
     state, _, err = job(db, jid)
     assert state == "dead" and "UnsafeUrlError" in err
     assert rec.requests == []
+
+
+# ---- worker roles (ISSUE-021) --------------------------------------------------------------
+
+
+def test_worker_without_http_role_releases_http_jobs_to_a_capable_worker(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, endpoint: Any
+) -> None:
+    url, rec = endpoint
+    worker.settings.http_targets = False  # e.g. the shop's own worker: Python jobs only
+    jid = submit(db, "make_invoice", target_url=url)
+    run(worker, r, jid)
+
+    row = db.execute(
+        "SELECT state, attempts, max_attempts, last_error FROM jobs WHERE id = %s", (jid,)
+    ).fetchone()
+    assert row is not None
+    state, attempts, _max, err = row
+    assert (state, attempts) == ("queued", 0), "released without using an attempt"
+    assert "does not run HTTP-target jobs" in err
+    assert rec.requests == [], "the non-HTTP worker must not call the target"
+
+    # A worker with the HTTP role (and network access) completes it.
+    from taskflow_worker.config import Settings
+
+    capable_settings = Settings(**{**worker.settings.model_dump(), "http_targets": True})
+    capable_settings.allow_private_targets = True
+    capable = Worker(
+        capable_settings, Registry(), store=worker.store, redis_client=r, worker_id="http-1"
+    )
+    worker.store.register_worker("http-1", "h", 3, ["default"])
+    db.execute("UPDATE jobs SET run_at = now() WHERE id = %s", (jid,))
+    run(capable, r, jid)
+    assert job(db, jid)[0] == "succeeded"
+    assert len(rec.requests) == 1
+
+
+def test_http_job_dead_lettered_if_no_http_worker_within_grace(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis
+) -> None:
+    worker.settings.http_targets = False
+    jid = submit(db, "make_invoice", target_url="http://127.0.0.1:9/x")
+    db.execute("UPDATE jobs SET created_at = now() - interval '1 hour' WHERE id = %s", (jid,))
+    run(worker, r, jid)
+    state, _, err = job(db, jid)
+    assert state == "dead" and "no worker handled HTTP-target job" in err
+
+
+def test_python_jobs_still_run_on_a_worker_without_http_role(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+) -> None:
+    worker.settings.http_targets = False
+    registry.register(TaskSpec("send_welcome_email", lambda ctx, p: {"ok": True}))
+    jid = submit(db, "send_welcome_email")
+    run(worker, r, jid)
+    assert job(db, jid)[0] == "succeeded"

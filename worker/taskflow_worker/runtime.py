@@ -154,13 +154,18 @@ class Worker:
         d = self.defaults_for(job["type"])
         return int(job["timeout_s"] or (d[1] if d else DEFAULT_TIMEOUT_S))
 
+    @staticmethod
+    def _is_http_job(job: JobRow) -> bool:
+        return bool(job.get("target_url") or job.get("registered_target"))
+
     def _can_run(self, job: JobRow) -> bool:
-        return bool(
-            job.get("target_url") or job.get("registered_target") or self.registry.get(job["type"])
-        )
+        """HTTP-target jobs need the http_targets role; others need a registered handler."""
+        if self._is_http_job(job):
+            return self.settings.http_targets
+        return self.registry.get(job["type"]) is not None
 
     def process(self, job_id: str) -> None:
-        job = self.store.claim(job_id, self.id, self.defaults_for)
+        job = self.store.claim(job_id, self.id, self.defaults_for, self.settings.http_targets)
         if job is None:
             if self.store.requeue_if_early(job_id):
                 # Promoted before its run_at by Postgres' clock (e.g. clock skew between
@@ -210,19 +215,25 @@ class Worker:
             log.warning("job finished but was re-assigned meanwhile; result discarded")
 
     def _handle_unknown_type(self, job: JobRow, log: Any) -> None:
-        """Mixed fleets: another worker may have this handler. Release instead of failing,
-        unless no worker has picked the type up within the grace period."""
-        reason = f"no handler for job type {job['type']!r} on worker {self.id}"
+        """Mixed fleets (ISSUE-019, ISSUE-021): another worker may be able to run this job
+        (it has the handler, or does HTTP dispatch). Release instead of failing, unless no
+        worker has picked it up within the grace period."""
+        if self._is_http_job(job):
+            what = "HTTP-target job"
+            reason = f"worker {self.id} does not run HTTP-target jobs (http_targets off)"
+        else:
+            what = f"job type {job['type']!r}"
+            reason = f"no handler for job type {job['type']!r} on worker {self.id}"
         if job["age_s"] < self.settings.unknown_type_grace_s:
             self.store.release(job, self.id, self.settings.unknown_type_retry_ms, reason)
-            log.info("no handler here; released for another worker")
+            log.info("cannot run here; released for another worker", reason=reason)
             return
         error = (
-            f"UnknownTaskError: no worker handled job type {job['type']!r} "
-            f"within {self.settings.unknown_type_grace_s}s"
+            f"UnknownTaskError: no worker handled {what} within "
+            f"{self.settings.unknown_type_grace_s}s"
         )
         self.store.fail_permanently(job, self.id, error, "failed", 0)
-        log.warning("unknown job type past grace period -> dead letter")
+        log.warning("no capable worker within grace period -> dead letter", reason=reason)
 
     def _on_failure(
         self,

@@ -48,7 +48,9 @@ class Store:
 
     # ---- jobs ----------------------------------------------------------------------------
 
-    def claim(self, job_id: str, worker_id: str, defaults: DefaultsResolver) -> JobRow | None:
+    def claim(
+        self, job_id: str, worker_id: str, defaults: DefaultsResolver, http_targets: bool = True
+    ) -> JobRow | None:
         """Atomically take ownership of a job.
 
         The WHERE clause is the safety net for at-least-once delivery: duplicate ids in Redis,
@@ -82,8 +84,8 @@ class Store:
                 row["timeout_s"] = target["timeout_s"]
             if row["max_attempts"] is None or row["timeout_s"] is None:
                 resolved = defaults(row["type"])
-                if resolved is None and (row["target_url"] or target):
-                    resolved = (3, 30)  # HTTP-target jobs: any worker can run them
+                if resolved is None and (row["target_url"] or target) and http_targets:
+                    resolved = (3, 30)  # HTTP-target job, and this worker does HTTP dispatch
                 if resolved is not None:
                     row["max_attempts"] = row["max_attempts"] or resolved[0]
                     row["timeout_s"] = row["timeout_s"] or resolved[1]

@@ -49,6 +49,9 @@ class Settings(BaseModel):
     allow_private_targets: bool = False
     # A job whose type no worker in this fleet can handle is released back to the queue
     # (another worker may have the handler). After this grace period it is dead-lettered.
+    # Worker role (ISSUE-021): False = this worker runs only its Python handlers and hands
+    # HTTP-target jobs back to workers that can reach the targets.
+    http_targets: bool = True
     unknown_type_grace_s: int = 600
     unknown_type_retry_ms: int = 1000
 
@@ -74,6 +77,7 @@ class Settings(BaseModel):
             ("TASKFLOW_SIGNING_SECRET", "signing_secret"),
             ("ALLOW_PRIVATE_TARGETS", "allow_private_targets"),
             ("UNKNOWN_TYPE_GRACE_S", "unknown_type_grace_s"),
+            ("WORKER_HTTP_TARGETS", "http_targets"),
         ):
             if v := env.get(key):
                 data[field] = v

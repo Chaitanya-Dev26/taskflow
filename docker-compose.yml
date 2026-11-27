@@ -103,6 +103,46 @@ services:
     depends_on:
       api: { condition: service_healthy }
 
+  # ---- Example customer app (opt-in): docker compose --profile example up -d --build ----
+  shop:
+    profiles: ["example"]
+    build: { context: ., dockerfile: examples/shop/Dockerfile }
+    image: taskflow-shop:dev
+    restart: unless-stopped
+    environment:
+      TASKFLOW_URL: http://api:8080
+      TASKFLOW_API_KEY: ${TASKFLOW_API_KEY:-dev-secret-key}
+      TASKFLOW_SIGNING_SECRET: ${TASKFLOW_SIGNING_SECRET:-dev-signing-secret-change-me}
+      SHOP_PUBLIC_URL: http://shop:3000          # how TaskFlow reaches the shop
+      TASKFLOW_DASHBOARD_URL: http://localhost:${DASHBOARD_PORT:-3100}
+    ports: ["${SHOP_PORT:-3200}:3000"]
+    depends_on:
+      api: { condition: service_healthy }
+
+  shop-worker:
+    profiles: ["example"]
+    build:
+      context: ./examples/shop/worker
+      additional_contexts:
+        base: service:worker                     # FROM the TaskFlow worker image
+    image: taskflow-shop-worker:dev
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://taskflow:taskflow@postgres:5432/taskflow
+      REDIS_URL: redis://redis:6379
+      SHOP_URL: http://shop:3000
+      # Same network policy as every other worker (ISSUE-021)...
+      TASKFLOW_SIGNING_SECRET: ${TASKFLOW_SIGNING_SECRET:-dev-signing-secret-change-me}
+      ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-true}
+      # ...and a worker role: this worker runs only the shop's Python jobs and leaves
+      # HTTP-target jobs (make_invoice) to the core workers.
+      WORKER_HTTP_TARGETS: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    stop_grace_period: 30s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
 volumes:
   pgdata:
   redisdata:

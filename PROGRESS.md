@@ -157,7 +157,7 @@ Started: 2026-11-27. Split into sub-phases, each committed separately:
 | 5a | HTTP target mode, signed callbacks, `/v1/stats`, `contracts/` | ✅ |
 | 5b | SDKs: `@taskflow/client` (TS) and `taskflow-client` (Python) | ✅ |
 | 5c | Next.js dashboard | ✅ |
-| 5d | `examples/shop` integration demo | ⬜ |
+| 5d | `examples/shop` integration demo | ✅ |
 
 ### 5a — HTTP target mode, callbacks, stats ✅ (2026-11-27)
 **Built**
@@ -230,3 +230,34 @@ it
 | Server tests after the stats fix | ✅ vitest 87/87 |
 
 **Issues:** ISSUE-013 … ISSUE-017 (all ✅).
+
+### 5d — Example shop app ✅ (2026-11-27)
+**Built** (`examples/shop/`, **Monochrome Goods**). A separate Next.js 16 app that integrates TaskFlow like a real customer, with TaskFlow's code unchanged:
+- Integration footprint, about 6 pieces:
+  - the SDK, installed as a real package (`npm pack` tarball)
+  - `src/lib/taskflow.ts`
+  - 2 routes that submit jobs (`/api/signup`, `/api/checkout`)
+  - 2 routes that **verify signatures** and receive TaskFlow's calls (`/api/jobs/invoice`, `/api/taskflow/callback`)
+  - a startup hook that registers the cron (`instrumentation.ts`)
+  - `worker/shop_tasks.py` plus a 3-line Dockerfile built `FROM` the TaskFlow worker image
+- What the shop demonstrates:
+  - **Python worker mode:** the welcome email runs on the shop's own worker; a double signup produces one email (idempotency)
+  - **HTTP target mode:** the invoice is dispatched back into the shop's Next.js route
+  - **Signed callbacks:** orders flip to "invoiced"
+  - **Cron:** the nightly sales report, which the shop worker computes from the shop's own data
+  - **Retries:** a "flaky warehouse" product fails twice, then succeeds
+- **UI:** monochrome, matching the dashboard: products, live orders with links to each job in the dashboard, signup with welcome-email status read through the SDK, and a **"TaskFlow traffic" feed** showing each call between the shop and TaskFlow.
+- **Docker:** opt-in Compose profile, `docker compose --profile example up -d --build` → shop on **http://localhost:3200**.
+- **New TaskFlow feature, worker roles** (from ISSUE-021): `WORKER_HTTP_TARGETS=false` / `--no-http-targets`.
+
+**Verified**
+| Check | Result |
+|---|---|
+| Shop `tsc` · `eslint` · `next build` | ✅ clean |
+| Worker `ruff` · `mypy` · `pytest` | ✅ 57/57 (+3 worker-role tests) |
+| Server `vitest` | ✅ 87/87 |
+| `scripts/e2e_shop.sh` (new) | ✅ **5 consecutive passes**: welcome email ran on the shop worker, and a double signup gave the same job · invoice → `invoiced` via callback · flaky product: `1:failed, 2:failed, 3:succeeded` · forged dispatch → 401, unsigned callback → 401 · cron registered at startup; manual trigger → `sales_report` result `{orders, invoiced, revenue}` |
+| Worker roles in practice | ✅ 24/24 invoice attempts ran on core workers, 0 on the shop worker; 9 releases logged |
+| Visual check | ✅ screenshot reviewed (light); product card alignment polished |
+
+**Issues:** ISSUE-021 ✅, ISSUE-023 ✅, ISSUE-022 🔴 (flaky test, not reproduced; to be hunted in Phase 7).
