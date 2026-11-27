@@ -155,7 +155,7 @@ Started: 2026-11-27. Split into sub-phases, each committed separately:
 | Sub-phase | Scope | Status |
 |---|---|---|
 | 5a | HTTP target mode, signed callbacks, `/v1/stats`, `contracts/` | ✅ |
-| 5b | SDKs: `@taskflow/client` (TS) and `taskflow-client` (Python) | ⬜ |
+| 5b | SDKs: `@taskflow/client` (TS) and `taskflow-client` (Python) | ✅ |
 | 5c | Next.js dashboard | ⬜ |
 | 5d | `examples/shop` integration demo | ⬜ |
 
@@ -182,3 +182,19 @@ Started: 2026-11-27. Split into sub-phases, each committed separately:
 | Regression `smoke.py --jobs 300` | ✅ |
 
 **Issues:** ISSUE-011 ✅, ISSUE-012 ✅ (a real bug in the callback retry path, caught by tests).
+
+### 5b — SDKs ✅ (2026-11-27)
+**Built**
+- `sdk/ts`: **`@taskflow/client`**, zero dependencies (built-in `fetch`), ESM with `.d.ts` output.
+  - `enqueue` (delays like `"10m"`, `runAt`, queue, attempts, timeout, `targetUrl`, `callbackUrl`), `getJob`, `listJobs`, `cancel`, `retry`, `waitFor`, `schedules.*`, `targets.register`
+  - typed `TaskFlowError`, `verifySignature()`
+- `sdk/python`: **`taskflow-client`**, standard library only, with the same surface (`enqueue`, `get_job`, `wait_for`, `cancel`, `retry`, `create_schedule`, `verify_signature`).
+- **Safe retries in both:** `enqueue()` always sends an `Idempotency-Key` (auto `sdk:<uuid>` unless given) and retries network errors and 5xx with the *same* key. Non-idempotent calls (cancel/retry) are never auto-retried.
+- READMEs with Next.js and Flask receiver examples.
+
+**Verified**
+| Check | Result |
+|---|---|
+| TS SDK `tsc` + `vitest` | ✅ **14/14**: durations, the shared signature vector (string and Buffer), option mapping and auth header, **3 tries (network error → 503 → 202) reuse one idempotency key**, no auto-retry for cancel, `TaskFlowError` mapping, `waitFor` polling, **live test against the running stack** (dedupe by key + result) |
+| Python SDK `ruff` + `mypy --strict` + `pytest` | ✅ **11/11**: the same cases against a local fake server, plus a live test |
+| `npm run build` | ✅ emits `dist/*.js` + `*.d.ts` |

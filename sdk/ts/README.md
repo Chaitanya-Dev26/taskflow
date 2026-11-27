@@ -1,0 +1,38 @@
+# @taskflow/client
+
+Zero-dependency TypeScript client for TaskFlow (Node ≥ 18, uses the built-in `fetch`).
+
+```ts
+import { TaskFlowClient } from "@taskflow/client";
+
+const tf = new TaskFlowClient({ baseUrl: process.env.TASKFLOW_URL!, apiKey: process.env.TASKFLOW_API_KEY! });
+
+// Fire-and-forget background work
+await tf.enqueue("send_welcome_email", { userId }, { delay: "5m", idempotencyKey: `welcome:${userId}` });
+
+// Or wait for a result
+const job = await tf.enqueue("generate_report", { month: "2026-11" });
+const done = await tf.waitFor(job.id);
+
+// Cron
+await tf.schedules.create({ name: "nightly-sales", cron: "0 2 * * *", timezone: "Asia/Kolkata", type: "sales_report" });
+```
+
+**Safe retries:** `enqueue()` always sends an `Idempotency-Key` (a random one unless you pass yours) and retries network errors or 5xx responses with the *same* key, so a timeout can never create a duplicate job.
+
+## Receiving jobs in your app (HTTP target mode)
+```ts
+import { verifySignature } from "@taskflow/client";
+
+// Next.js: app/api/jobs/invoice/route.ts
+export async function POST(req: Request) {
+  const raw = await req.text();
+  if (!verifySignature(process.env.TASKFLOW_TARGET_SECRET!, raw, req.headers.get("x-taskflow-signature"))) {
+    return new Response("bad signature", { status: 401 });
+  }
+  const { job_id, payload } = JSON.parse(raw);
+  const invoice = await createInvoice(payload.orderId);   // idempotent on job_id!
+  return Response.json({ invoiceId: invoice.id });          // 2xx = success, JSON = job result
+}
+```
+Return **429/5xx** to have TaskFlow retry with backoff, or any other **4xx** to fail the job permanently.
