@@ -13,7 +13,7 @@ const config = loadConfig();
 const logger = createLogger("api", config.LOG_LEVEL);
 initMetrics("api");
 const db = createPool(config.DATABASE_URL);
-const redis = createRedis(config.REDIS_URL);
+const redis = createRedis(config.REDIS_URL, logger);
 
 const app = createApp({
   jobs: createJobsRepo(db),

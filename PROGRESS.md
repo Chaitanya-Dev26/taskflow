@@ -10,7 +10,7 @@ Status legend: ⏳ in progress · ✅ completed · ⬜ not started
 | 4 | Hardening (idempotency, cancel, Redis-wipe rebuild, PG sweep) | ✅ |
 | 5 | Next.js dashboard, SDKs, HTTP target mode, example shop, callbacks | ✅ |
 | 6 | Metrics, Grafana, structured logs | ✅ |
-| 7 | Chaos suite, benchmarks, CI | ⬜ |
+| 7 | Chaos suite, benchmarks, CI | ⏳ |
 | 8 | Docs, ADRs, incident write-up, deploy, video | ⬜ |
 
 ---
@@ -313,3 +313,18 @@ it
 
 ### Issues
 ISSUE-025 ✅ (first counter event invisible to `increase()`), ISSUE-026 ✅ (Grafana series indistinguishable).
+
+---
+
+## Phase 7 — Chaos suite, benchmarks, CI ⏳
+Started: 2026-11-27
+
+### Done so far
+- **Chaos suite** (`chaos/`): **5/5 scenarios passed at 300 jobs each**: worker kills, Redis wipe + restart, leader kill, API restart during submission, and everything at once. Results are in the final Phase 7 write-up.
+- ISSUE-027 and ISSUE-028 (found by the chaos run when Docker died) fixed.
+- **SDK compatibility (ISSUE-029, option A):** SDK built with TypeScript 5; `npm run test:compat` passes on TS 5.0 / 5.4 / 5.9 / 7.0.
+
+### Waiting for your decision
+- **B:** server linting (keep TS 7 + test type-checking, or TS 5 + ESLint).
+- **C:** run the benchmarks (~5–8 min, shop worker paused).
+- Then: the CI workflow file.

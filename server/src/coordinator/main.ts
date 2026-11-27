@@ -19,7 +19,7 @@ import { Scheduler } from "./scheduler.js";
 const config = loadConfig();
 const logger = createLogger("coordinator", config.LOG_LEVEL);
 const db = createPool(config.DATABASE_URL, 5);
-const redis = createRedis(config.REDIS_URL);
+const redis = createRedis(config.REDIS_URL, logger);
 
 initMetrics("coordinator");
 registerStateGauges(db, redis);

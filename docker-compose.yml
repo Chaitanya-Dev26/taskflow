@@ -12,6 +12,7 @@ x-server-env: &server-env
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped   # come back after a Docker/host restart (ISSUE-027)
     environment:
       POSTGRES_USER: taskflow
       POSTGRES_PASSWORD: taskflow
@@ -26,11 +27,13 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     # AOF with fsync every second: on a Redis crash we lose at most ~1s of queue writes,
-    # and TaskFlow can rebuild the queues from Postgres anyway.
-    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    # and TaskFlow can rebuild the queues from Postgres anyway. start.sh repairs a damaged
+    # AOF after an unclean shutdown instead of refusing to start (ISSUE-028).
+    entrypoint: ["/bin/sh", "/taskflow/start.sh"]
+    volumes: [redisdata:/data, ./deploy/redis/start.sh:/taskflow/start.sh:ro]
     ports: ["${REDIS_PORT:-56379}:6379"]
-    volumes: [redisdata:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s

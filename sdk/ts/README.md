@@ -2,6 +2,8 @@
 
 Zero-dependency TypeScript client for TaskFlow (Node ≥ 18, uses the built-in `fetch`).
 
+**Compatibility:** works in projects on **TypeScript 5.0 or newer**, including TypeScript 7, and in plain JavaScript. The SDK is built with TypeScript 5 (the oldest supported line) because newer compilers read older type files, not the other way round. `npm run test:compat` type-checks a sample customer project against TypeScript 5.0, 5.4, 5.9 and 7.0 (and is expected to reject 4.9, which lacks `export type *`).
+
 ```ts
 import { TaskFlowClient } from "@taskflow/client";
 

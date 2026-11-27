@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import random
+import threading
 import time
 from typing import Any
+
+import psycopg
 
 from taskflow_worker import JobContext, task
 
@@ -48,3 +52,26 @@ def slow_task(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
     ctx.log(f"sleeping {seconds}s")
     time.sleep(seconds)
     return {"slept": seconds}
+
+
+# ---- chaos testing -------------------------------------------------------------------------
+_chaos_conn: psycopg.Connection[Any] | None = None
+_chaos_lock = threading.Lock()
+
+
+@task("chaos_task", max_attempts=10, timeout=30)
+def chaos_task(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """Records EVERY execution, so the chaos suite can prove "no job lost" and "a job ran twice
+    only if a worker died mid-job". The insert commits before the handler returns: if the
+    worker is killed after it but before the job is marked succeeded, the execution is
+    recorded AND the attempt shows up as `lost`, which is the allowed at-least-once case."""
+    global _chaos_conn
+    time.sleep(float(payload.get("work_ms", 20)) / 1000)
+    with _chaos_lock:
+        if _chaos_conn is None or _chaos_conn.closed:
+            _chaos_conn = psycopg.connect(os.environ["DATABASE_URL"], autocommit=True)
+        _chaos_conn.execute(
+            "INSERT INTO chaos_executions (job_id, attempt, worker_id) VALUES (%s, %s, %s)",
+            (ctx.job_id, ctx.attempt, os.environ.get("HOSTNAME", "?")),
+        )
+    return {"attempt": ctx.attempt}
