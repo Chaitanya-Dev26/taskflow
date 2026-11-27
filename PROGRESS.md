@@ -380,9 +380,13 @@ ISSUE-025 ✅ (first counter event invisible to `increase()`), ISSUE-026 ✅ (Gr
     - dashboard and shop: lint + build
     - shop: re-verified with an empty npm cache
   - end-to-end steps against the local stack: smoke 200/200, chaos 5/5 at 60 jobs in 65 s
-- **Not verified here:**
-  - the run on GitHub's machines (that happens on the first push)
-  - the end-to-end job's start-from-scratch and `down -v` teardown steps, which were deliberately **not** run locally because `down -v` would wipe your local database
+- **Published (your OK):** https://github.com/Chaitanya-Dev26/taskflow (public). Commits use your GitHub no-reply address.
+- **First CI run on GitHub ✅** ([run 46043951699](https://github.com/Chaitanya-Dev26/taskflow/actions/runs/46043951699)): all 6 jobs green in about 3 min wall-clock.
+  - server: 11 test files
+  - worker: 62 passed
+  - Python SDK: 10 passed, 1 skipped (the live-API test; no API runs in that job)
+  - end-to-end: stack built from scratch → smoke 200/200 → chaos **5/5 in 34.6 s** → `down -v`
+  - This also covers the end-to-end steps that were deliberately not run locally.
 - **Found and fixed while doing this:**
   - ISSUE-031 (unlinted Python files)
   - ISSUE-032 (the shop's Docker image could no longer be built)
