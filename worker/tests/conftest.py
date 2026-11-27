@@ -1,4 +1,6 @@
-"""Shared fixtures. Integration tests use database `taskflow_test` and Redis DB 15."""
+"""Shared fixtures. Python integration tests use their OWN database `taskflow_test_py` and
+Redis DB 14, separate from the Node suite (`taskflow_test`, Redis DB 15). Sharing them let one
+suite TRUNCATE the other's jobs mid-test when both ran at once (ISSUE-022)."""
 
 from __future__ import annotations
 
@@ -21,10 +23,11 @@ REPO = Path(__file__).resolve().parents[2]
 ADMIN_URL = os.environ.get(
     "TEST_ADMIN_DATABASE_URL", "postgresql://taskflow:taskflow@localhost:55432/taskflow"
 )
+TEST_DB_NAME = "taskflow_test_py"
 TEST_DB_URL = os.environ.get(
-    "TEST_DATABASE_URL", "postgresql://taskflow:taskflow@localhost:55432/taskflow_test"
+    "PY_TEST_DATABASE_URL", f"postgresql://taskflow:taskflow@localhost:55432/{TEST_DB_NAME}"
 )
-TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:56379/15")
+TEST_REDIS_URL = os.environ.get("PY_TEST_REDIS_URL", "redis://localhost:56379/14")
 
 
 @pytest.fixture(scope="session")
@@ -32,10 +35,10 @@ def migrated_db() -> str:
     try:
         with psycopg.connect(ADMIN_URL, autocommit=True, connect_timeout=3) as conn:
             exists = conn.execute(
-                "SELECT 1 FROM pg_database WHERE datname = 'taskflow_test'"
+                "SELECT 1 FROM pg_database WHERE datname = %s", (TEST_DB_NAME,)
             ).fetchone()
             if not exists:
-                conn.execute("CREATE DATABASE taskflow_test")
+                conn.execute(f"CREATE DATABASE {TEST_DB_NAME}")
     except psycopg.OperationalError as exc:
         pytest.skip(f"Postgres not reachable ({exc}); run `docker compose up -d postgres redis`")
     subprocess.run(

@@ -261,3 +261,12 @@ it
 | Visual check | ✅ screenshot reviewed (light); product card alignment polished |
 
 **Issues:** ISSUE-021 ✅, ISSUE-023 ✅, ISSUE-022 🔴 (flaky test, not reproduced; to be hunted in Phase 7).
+
+### Follow-up after 5d: open issues closed ✅ (2026-11-27)
+| Issue | Result |
+|---|---|
+| ISSUE-019 (mixed fleets) | ✅ **Verified live**: 30/30 shop-only jobs ran on the shop worker on attempt 1; a type nobody handles is dead-lettered after the grace period with a clear error. The grace period is now configurable in Compose. |
+| ISSUE-024 (new, found during that check) | ✅ Useless workers no longer starve the capable one: 0 wrongly dead (was 2 of 10), 60% fewer hand-backs. |
+| ISSUE-022 (intermittent test) | ✅ Root cause found and reproduced: the Node and Python suites shared a test database and wiped each other's data. Now isolated; 5/5 concurrent rounds pass (59/59 Python and 87/87 Node). |
+
+**All 24 logged issues are now ✅ resolved.** Final checks: pytest 59/59, vitest 87/87, `e2e_shop.sh` 3/3.

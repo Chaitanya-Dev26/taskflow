@@ -23,11 +23,12 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-016 | 5c | Charts misrepresented data (interpolated across idle gaps; bars re-animated every poll) | ✅ resolved |
 | ISSUE-017 | 5c | Chrome DevTools tool unusable (its profile was locked by another running browser) | ✅ worked around |
 | ISSUE-018 | 5c | **Bug (found by you):** a dead worker showed as "active" and "running" a job forever | ✅ resolved |
-| ISSUE-019 | 5d | **Bug:** a worker without the handler dead-lettered jobs other workers could run | ✅ resolved |
+| ISSUE-019 | 5d | **Bug:** a worker without the handler dead-lettered jobs other workers could run | ✅ resolved + verified live |
 | ISSUE-020 | 5c | **UI bug (found by you):** "New job" and Live buttons flickered on hover | ✅ resolved |
 | ISSUE-021 | 5d | **Bug:** HTTP-target job dead-lettered when picked up by a worker with a different network policy | ✅ resolved |
-| ISSUE-022 | 5d | Intermittent test failure: `test_adhoc_target_url_success_is_signed_and_result_stored` (1 in 8 full runs) | 🔴 open (not reproduced; hunt in Phase 7) |
+| ISSUE-022 | 5d | Intermittent test failure: `test_adhoc_target_url_success_is_signed_and_result_stored` (1 in 8 full runs) | ✅ resolved |
 | ISSUE-023 | 5d | Shop bug: idempotency key reused across restarts, so a new order got an old order's finished job | ✅ resolved |
+| ISSUE-024 | 5d | **Bug:** workers that couldn't run a job starved the one worker that could (2 of 10 wrongly dead) | ✅ resolved |
 
 ---
 
@@ -164,6 +165,12 @@ Status: 🔴 open · ✅ resolved
 - **Impact:** in any mixed fleet (several teams or apps sharing queues), jobs would be dead-lettered or get the wrong retry budget, depending on which worker happened to pick them up.
 - **Fix:** the worker **releases** the job (claim undone, attempt counter restored, attempt row removed, re-enqueued via the outbox after 1 s) so a capable worker can take it. Dead-lettering happens only if no worker handled the type within `UNKNOWN_TYPE_GRACE_S` (600 s). Defaults are saved only by a worker that has the handler.
 - **Verified:** pytest 54/54. A new two-worker test shows a job released by a worker without the handler and then run by the "shop" worker with the shop's `@task(max_attempts=7)`; a separate test covers dead-lettering after the grace period.
+- **Verified live (after 5d, on the running stack):**
+  - The grace period is now configurable in Compose (`UNKNOWN_TYPE_GRACE_S`, default 600 s); it was set to 20 s for the test.
+  - 30 × `send_welcome_email` submitted straight to the API: **30/30 succeeded on attempt 1, all on the shop worker** (after the ISSUE-024 fix).
+  - `nobody_handles_this` was dead-lettered after the grace with `no worker handled job type 'nobody_handles_this' within 20s`.
+  - The default 600 s was restored afterwards; `e2e_shop.sh` passed 3/3.
+  - Observed side effect (by design): while the only capable worker is restarting, its jobs wait (one welcome email took ~35 s during a deliberate restart).
 
 ## ISSUE-020 — header buttons flickered on hover ✅ (found by you)
 - **Phase:** 5c review
@@ -189,12 +196,19 @@ Status: 🔴 open · ✅ resolved
   - Across those runs, **24/24 invoice attempts ran on core workers and 0 on the shop worker**. The shop worker logged 9 releases (`does not run HTTP-target jobs (http_targets off)`).
   - The only dead `make_invoice` job dates from 13:09:37, before the fix.
 
-## ISSUE-022 — one intermittent worker-test failure 🔴 (not reproduced yet)
+## ISSUE-022 — one intermittent worker-test failure ✅
 - **Phase:** 5d (while adding worker roles)
 - **Symptom:** in 1 of 8 full `pytest` runs, `test_adhoc_target_url_success_is_signed_and_result_stored` failed. The captured log shows the worker's claim matched no row (`skipped id (duplicate, cancelled or finished)`), so the job never ran. That run was also slower (14.6 s vs ~8 s).
 - **Not reproduced:** the test passed alone 3/3, and the full suite passed 7 more times in a row (57/57).
 - **Hypotheses to check:** (a) something else touching the shared test database or Redis DB 15 at the same moment; (b) a timing edge between the job's `run_at` and the claim's `now()`; (c) leftover state from an earlier test.
-- **Plan:** Phase 7 CI will run the suite repeatedly (e.g. 20×) with extra diagnostics in the claim-skip path to find the real cause. It stays 🔴 until it's understood. I won't mark it fixed just because it stopped showing up.
+- **Plan (then):** run the suite repeatedly with extra diagnostics in the claim-skip path to find the real cause. It stays 🔴 until it's understood; no marking it fixed just because it stopped showing up.
+- **Investigation (after 5d):**
+  1. Added diagnostics: the claim-skip log now includes the job's actual `state / attempts / worker_id / due_in_s`, or `found=None` if the row no longer exists.
+  2. 25 consecutive solo runs → **0 failures**, so the cause is outside the worker suite.
+  3. Hypothesis: the **Node and Python suites shared one test database (`taskflow_test`) and Redis DB 15**, and the Node suite `TRUNCATE`s the jobs table before every test. Running both at the same time reproduced it every round: Python 4 failed and Node 1–5 failed per round, with the signature `skipped id … found=None`, meaning the job row was deleted between insert and claim. That is the same symptom as the original failure.
+- **Root cause:** the shared test database and Redis between the two suites. It's very likely what happened in the original run too; that run predates the diagnostics, so its exact trigger can't be proven.
+- **Fix:** the Python suite now uses its own database `taskflow_test_py` and Redis DB 14. The Node suite keeps `taskflow_test` and DB 15. Env vars `PY_TEST_DATABASE_URL` / `PY_TEST_REDIS_URL` override them.
+- **Verified:** **5/5 concurrent rounds**: Python 59/59 and Node 87/87 every round, where every concurrent round failed before. This also matters for Phase 7, where CI may run both suites in parallel.
 
 ## ISSUE-023 — the shop reused idempotency keys across restarts ✅ (bug in the example app)
 - **Phase:** 5d
@@ -203,3 +217,15 @@ Status: 🔴 open · ✅ resolved
 - **Fix:** each order has a random `uid` (UUID). The key is `invoice:<uid>`, while the display number stays `ORD-0001`. The `welcome:<email>` key stays as it is on purpose: one welcome email per email address, ever.
 - **Lesson (worth putting in the docs):** idempotency keys must be unique for the *lifetime of the data*, not just within one process run.
 - **Verified:** `e2e_shop.sh` passes repeatedly across shop restarts.
+
+## ISSUE-024 — useless workers starved the capable one ✅ (found while verifying ISSUE-019 live)
+- **Phase:** 5d follow-up
+- **Symptom:** live test with 10 `send_welcome_email` jobs (only the shop worker has that handler) and a 20 s grace period: **2 of 10 were dead-lettered** with `no worker handled job type 'send_welcome_email' within 20s`, although the shop worker was idle the whole time. The core workers logged 58 hand-backs (5.8 per job).
+- **Root cause:** the poll loop speeds up after "work" (5 ms) and slows down when idle (up to 200 ms), and **handing a job back counted as work**. The two core workers that couldn't run the jobs kept polling every few ms and grabbed each released job the moment it reappeared, while the capable shop worker idled at 200 ms and lost almost every race.
+- **Fix:**
+  1. `process()` returns whether useful work happened. A hand-back or a skipped duplicate is **not** useful, so the loop keeps backing off, and every worker competes on equal footing.
+  2. The hand-back delay grows with the job's age: `min(5 s, 1 s + age/20)`, which cuts churn when few workers can run a type.
+- **Verified:**
+  - 2 new tests (hand-back and duplicate skip are not useful work, a successful run is; delay growth and cap); pytest 59/59 ×3.
+  - Live re-test with **30 jobs** and the same 20 s grace: **30/30 succeeded on attempt 1 on the shop worker**, 2.3 hand-backs per job (−60%), average 5.0 s and worst 11.3 s from submit to done.
+- **Known limitation (for the design doc):** a type that only some workers can run pays a routing delay. Per-type queues would remove it; recorded as a future improvement rather than built now.

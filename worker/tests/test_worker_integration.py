@@ -1,4 +1,4 @@
-"""Worker against real Postgres + Redis (Redis DB 15, database taskflow_test)."""
+"""Worker against real Postgres + Redis (database taskflow_test_py, Redis DB 14)."""
 
 from __future__ import annotations
 
@@ -182,3 +182,28 @@ def test_effective_max_attempts_resolution(worker: Worker, registry: Registry) -
     assert worker.effective_max_attempts({"type": "t", "max_attempts": None}) == 7
     assert worker.effective_max_attempts({"type": "t", "max_attempts": 2}) == 2
     assert worker.effective_max_attempts({"type": "other", "max_attempts": None}) == 3
+
+
+def test_handing_a_job_back_is_not_useful_work(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+) -> None:
+    """ISSUE-024: the poll loop only speeds up after useful work. Releasing a job or
+    skipping a duplicate must not count, or useless workers starve the capable one."""
+    add(registry, "known", lambda ctx, p: None)
+    unknown = insert_job(db, "shop_only_type")
+    known = insert_job(db, "known")
+
+    r.lpush("tf:q:default", unknown)
+    assert worker.run_once() is True and worker.last_was_useful is False  # released
+
+    r.lpush("tf:q:default", known)
+    assert worker.run_once() is True and worker.last_was_useful is True  # ran a handler
+
+    r.lpush("tf:q:default", known)
+    assert worker.run_once() is True and worker.last_was_useful is False  # duplicate skipped
+
+
+def test_release_delay_grows_with_age_and_is_capped(worker: Worker) -> None:
+    assert worker.release_delay_ms(0) == 1000
+    assert worker.release_delay_ms(40) == 3000
+    assert worker.release_delay_ms(10_000) == 5000

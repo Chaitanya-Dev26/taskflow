@@ -65,6 +65,7 @@ class Worker:
         self.processing_key = f"tf:processing:{self.id}"
         self._dequeue = self.redis.register_script((settings.lua_dir / "dequeue.lua").read_text())
         self._stop = threading.Event()
+        self.last_was_useful = False
         self.log = get_logger(worker_id=self.id)
 
     # ---- lifecycle -----------------------------------------------------------------------
@@ -95,7 +96,10 @@ class Worker:
         clean_exit = False
         try:
             while not self._stop.is_set():
-                if self.run_once():
+                # Handing a job back (no handler / no HTTP role) or skipping a duplicate is NOT
+                # useful work: keep backing off, so workers that can't run a job don't win every
+                # race against the one worker that can (ISSUE-024).
+                if self.run_once() and self.last_was_useful:
                     idle_ms = self.settings.idle_sleep_min_ms
                 else:
                     # Exponential idle backoff keeps Redis load low when queues are empty.
@@ -129,7 +133,7 @@ class Worker:
         job_id = self.dequeue()
         if job_id is None:
             return False
-        self.process(job_id)
+        self.last_was_useful = self.process(job_id)
         # Only after the outcome is committed in Postgres: if we crash before this line,
         # the reaper finds the id here and recovers it.
         self.redis.lrem(self.processing_key, 1, job_id)
@@ -164,7 +168,8 @@ class Worker:
             return self.settings.http_targets
         return self.registry.get(job["type"]) is not None
 
-    def process(self, job_id: str) -> None:
+    def process(self, job_id: str) -> bool:
+        """Run one job. Returns True if this worker did useful work (ran a handler)."""
         job = self.store.claim(job_id, self.id, self.defaults_for, self.settings.http_targets)
         if job is None:
             if self.store.requeue_if_early(job_id):
@@ -172,12 +177,16 @@ class Worker:
                 # hosts). Put it back on the delayed queue instead of dropping it.
                 self.log.info("job not due yet; re-delayed", job_id=job_id)
             else:
-                self.log.debug("skipped id (duplicate, cancelled or finished)", job_id=job_id)
-            return
+                self.log.debug(
+                    "skipped id (duplicate, cancelled or finished)",
+                    job_id=job_id,
+                    found=self.store.describe(job_id),  # ISSUE-022 diagnostics
+                )
+            return False
         log = self.log.bind(job_id=job_id, type=job["type"], attempt=job["attempts"])
         if not self._can_run(job):
             self._handle_unknown_type(job, log)
-            return
+            return False
         ctx = JobContext(
             job_id=job_id,
             type=job["type"],
@@ -196,23 +205,30 @@ class Worker:
                 result = self._execute(job, ctx)
         except JobTimeout as exc:
             self._on_failure(job, ctx, f"JobTimeout: {exc}", "timed_out", elapsed_ms(), log)
-            return
+            return True
         except PermanentError as exc:
             error = f"{type(exc).__name__}: {exc}"
             ctx.log(traceback.format_exc(limit=20), level="error")
             self.store.fail_permanently(job, self.id, error, "failed", elapsed_ms())
             log.warning("job failed permanently", error=error)
-            return
+            return True
         except Exception as exc:  # noqa: BLE001 - handler errors are data, not crashes
             ctx.log(traceback.format_exc(limit=20), level="error")
             self._on_failure(job, ctx, f"{type(exc).__name__}: {exc}", "failed", elapsed_ms(), log)
-            return
+            return True
 
         duration_ms = elapsed_ms()
         if self.store.complete(job, self.id, to_jsonable(result), duration_ms):
             log.info("job succeeded", duration_ms=duration_ms)
         else:
             log.warning("job finished but was re-assigned meanwhile; result discarded")
+        return True
+
+    def release_delay_ms(self, age_s: float) -> int:
+        """Hand-back delay grows with how long the job has waited: 1 s, rising to 5 s,
+        to limit churn when few workers can run a job type (ISSUE-024)."""
+        base = self.settings.unknown_type_retry_ms
+        return int(min(5000, base + age_s * 1000 / 20))
 
     def _handle_unknown_type(self, job: JobRow, log: Any) -> None:
         """Mixed fleets (ISSUE-019, ISSUE-021): another worker may be able to run this job
@@ -225,7 +241,7 @@ class Worker:
             what = f"job type {job['type']!r}"
             reason = f"no handler for job type {job['type']!r} on worker {self.id}"
         if job["age_s"] < self.settings.unknown_type_grace_s:
-            self.store.release(job, self.id, self.settings.unknown_type_retry_ms, reason)
+            self.store.release(job, self.id, self.release_delay_ms(job["age_s"]), reason)
             log.info("cannot run here; released for another worker", reason=reason)
             return
         error = (

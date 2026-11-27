@@ -135,6 +135,16 @@ class Store:
             )
             return True
 
+    def describe(self, job_id: str) -> dict[str, Any] | None:
+        """Diagnostics for a skipped claim: why didn't the conditional UPDATE match?"""
+        row = self.conn.execute(
+            """SELECT state, attempts, worker_id,
+                      extract(epoch FROM run_at - now())::float8 AS due_in_s
+                 FROM jobs WHERE id = %s""",
+            (job_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
     def requeue_if_early(self, job_id: str) -> bool:
         """If the job is claimable but not due yet, re-add it to the delayed queue (outbox)."""
         with self.conn.transaction():

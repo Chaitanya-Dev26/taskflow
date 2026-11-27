@@ -84,6 +84,8 @@ services:
       REDIS_URL: redis://redis:6379
       TASKFLOW_SIGNING_SECRET: ${TASKFLOW_SIGNING_SECRET:-dev-signing-secret-change-me}
       ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-true}
+      # How long a job type no worker can run waits for a capable worker before dead-letter.
+      UNKNOWN_TYPE_GRACE_S: ${UNKNOWN_TYPE_GRACE_S:-600}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     extra_hosts: ["host.docker.internal:host-gateway"]
     stop_grace_period: 30s
@@ -137,6 +139,7 @@ services:
       # ...and a worker role: this worker runs only the shop's Python jobs and leaves
       # HTTP-target jobs (make_invoice) to the core workers.
       WORKER_HTTP_TARGETS: "false"
+      UNKNOWN_TYPE_GRACE_S: ${UNKNOWN_TYPE_GRACE_S:-600}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     stop_grace_period: 30s
     depends_on:
