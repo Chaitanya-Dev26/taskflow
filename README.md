@@ -7,6 +7,7 @@ A fault-tolerant background job system: a small, inspectable Sidekiq/Celery. App
 ## Quickstart
 ```bash
 docker compose up -d --build --scale worker=2
+open http://localhost:3100            # dashboard
 
 curl -s -X POST localhost:8080/v1/jobs \
   -H 'X-API-Key: dev-secret-key' -H 'Content-Type: application/json' \

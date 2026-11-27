@@ -292,12 +292,19 @@ describe("GET /v1/stats", () => {
        VALUES ($1, 1, 'w', now(), 'succeeded', 40)`,
       [id],
     );
+    const lostJob = await insertJob(db, { state: "retrying", attempts: 1 });
+    await db.query(
+      `INSERT INTO job_attempts (job_id, attempt_no, worker_id, finished_at, outcome, duration_ms)
+       VALUES ($1, 1, 'w', now(), 'lost', 65000)`,
+      [lostJob],
+    );
     const res = await get("/v1/stats?window_min=30");
     expect(res.status).toBe(200);
     expect(res.body.bucket_s).toBe(60);
     expect(res.body.buckets.length).toBeGreaterThanOrEqual(30);
     const last = res.body.buckets.at(-1);
-    expect(last).toMatchObject({ succeeded: 1, p50_ms: 40 });
-    expect(res.body.totals_by_state).toEqual({ succeeded: 1 });
+    // The lost attempt counts as an outcome but not toward run-time percentiles.
+    expect(last).toMatchObject({ succeeded: 1, lost: 1, p50_ms: 40, p95_ms: 40 });
+    expect(res.body.totals_by_state).toEqual({ succeeded: 1, retrying: 1 });
   });
 });

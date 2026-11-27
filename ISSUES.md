@@ -17,6 +17,11 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-010 | 4 | Jobs recovered by the Postgres sweep were labelled "heartbeat expired" | ✅ resolved |
 | ISSUE-011 | 5a | HTTP-target test read headers case-sensitively (`KeyError: 'X-TaskFlow-Signature'`) | ✅ resolved |
 | ISSUE-012 | 5a | **Bug:** callback retry UPDATE failed: `inconsistent types deduced for parameter $2` | ✅ resolved |
+| ISSUE-013 | 5c | First dashboard scaffold left half-installed after an interrupted command | ✅ resolved |
+| ISSUE-014 | 5c | Build error: `usePathname()` outside `<Suspense>` blocks prerendering of `/jobs/[id]` | ✅ resolved |
+| ISSUE-015 | 5c | **Metric bug:** p50/p95 run time included `lost` attempts (detection latency, ~65 s) | ✅ resolved |
+| ISSUE-016 | 5c | Charts misrepresented data (interpolated across idle gaps; bars re-animated every poll) | ✅ resolved |
+| ISSUE-017 | 5c | Chrome DevTools tool unusable (its profile was locked by another running browser) | ✅ worked around |
 
 ---
 
@@ -105,3 +110,36 @@ Status: 🔴 open · ✅ resolved
 - **Root cause:** `$2` was used both as `attempts = $2` (integer) and in `power(2, $2)` (double precision), so Postgres could not infer one type.
 - **Fix:** explicit casts `$2::int` and `$5::boolean`.
 - **Verified:** `callbacks.test.ts` (503 retried with backoff → failed after 3 attempts; unsafe URL → permanent failure) passes. vitest 87/87.
+
+## ISSUE-013 — interrupted scaffold left a broken `dashboard/` folder ✅
+- **Phase:** 5c
+- **Symptom:** re-running `create-next-app` → `Either try using a new directory name, or remove the files listed above`. The existing folder had only 27 packages and no `node_modules/.bin/next`.
+- **Root cause:** the first scaffold command was interrupted mid-install (you paused to give design direction).
+- **Fix:** removed that folder (created only by the interrupted command, inside `taskflow/`) and scaffolded again → `Success!`.
+
+## ISSUE-014 — `usePathname()` blocked prerendering ✅
+- **Phase:** 5c
+- **Symptom:** `next build` → `Route "/jobs/[id]": Next.js encountered URL data usePathname() in a Client Component outside of <Suspense>` (from `sidebar.tsx`, used in the root layout).
+- **Root cause:** with Cache Components (on by default in Next 16), the URL is runtime data on dynamic routes; reading it outside Suspense blocks the static shell.
+- **Fix:** the sidebar is split into `Sidebar` (reads the path) and `SidebarView`. The layout renders `<Suspense fallback={<SidebarFallback/>}>`, an identical sidebar with no active item, so the shell prerenders and the highlight streams in. The lint error `set-state-in-effect` in the theme toggle was fixed in the same pass with `useSyncExternalStore` + `MutationObserver`.
+- **Verified:** `next build` ✓, all routes static except `/jobs/[id]` (partial prerender) and the proxy (dynamic).
+
+## ISSUE-015 — run-time percentiles included "lost" attempts ✅ (metric bug, found visually)
+- **Phase:** 5c
+- **Symptom:** in the first dashboard screenshot the Run time chart looked empty. Its Y axis went to 1 minute while real handlers took milliseconds.
+- **Root cause:** `/v1/stats` computed p50/p95 over all attempts, including `lost` ones. A lost attempt's `duration_ms` is the time until the reaper noticed the dead worker (~65 s in the Phase 4 test), not handler run time. The metric was wrong, not just the chart.
+- **Fix:** the percentiles use `FILTER (WHERE outcome <> 'lost')`. Lost attempts still count as outcomes in the throughput chart.
+- **Verified:** `api.test.ts` adds a 65 s lost attempt next to a 40 ms success and asserts p50 = p95 = 40 ms; vitest 87/87.
+
+## ISSUE-016 — charts misrepresented sparse data ✅
+- **Phase:** 5c
+- **Symptom:** (a) the latency area chart used `monotone` + `connectNulls`, drawing a smooth curve across 30 idle minutes, which shows invented data; (b) a later screenshot showed no throughput bars at all.
+- **Root cause:** (a) interpolation across null buckets; (b) Recharts re-animates bars from 0 on every 2 s refetch. The screenshot caught them mid-animation, and the redraw is also distracting on a live dashboard.
+- **Fix:** run time is shown as p95 **bars** with p50 **markers** (idle intervals stay visibly empty); animations are off on live charts.
+- **Verified:** re-captured screenshots show both charts correctly.
+
+## ISSUE-017 — Chrome DevTools tool unusable ✅ (worked around)
+- **Phase:** 5c
+- **Symptom:** `The browser is already running for ~/.cache/chrome-devtools-mcp/chrome-profile`.
+- **Root cause:** another Chrome instance is using that profile, possibly another session of yours, so I left it alone.
+- **Workaround:** screenshots with headless Chrome and a throwaway profile in the session scratch folder (`--headless=new --user-data-dir=<scratch> --virtual-time-budget=6000 --screenshot`). Light mode was forced with `--blink-settings=preferredColorScheme=1`.

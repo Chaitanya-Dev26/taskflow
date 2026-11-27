@@ -91,6 +91,18 @@ services:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
 
+  dashboard:
+    build: { context: ./dashboard }
+    image: taskflow-dashboard:dev
+    restart: unless-stopped
+    environment:
+      TASKFLOW_API_URL: http://api:8080
+      TASKFLOW_API_KEY: ${TASKFLOW_API_KEY:-dev-secret-key}
+      DASHBOARD_READ_ONLY: ${DASHBOARD_READ_ONLY:-false}
+    ports: ["${DASHBOARD_PORT:-3100}:3000"]
+    depends_on:
+      api: { condition: service_healthy }
+
 volumes:
   pgdata:
   redisdata:

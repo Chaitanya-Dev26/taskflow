@@ -31,8 +31,12 @@ export async function getStats(db: Db, windowMin: number): Promise<Stats> {
               count(*) FILTER (WHERE a.outcome = 'failed')::int    AS failed,
               count(*) FILTER (WHERE a.outcome = 'timed_out')::int AS timed_out,
               count(*) FILTER (WHERE a.outcome = 'lost')::int      AS lost,
-              percentile_cont(0.5)  WITHIN GROUP (ORDER BY a.duration_ms)::float8 AS p50_ms,
-              percentile_cont(0.95) WITHIN GROUP (ORDER BY a.duration_ms)::float8 AS p95_ms
+              -- Run time = handler execution. A "lost" attempt's duration is detection
+              -- latency (until the reaper noticed), not run time, so it is excluded.
+              percentile_cont(0.5)  WITHIN GROUP (ORDER BY a.duration_ms)
+                FILTER (WHERE a.outcome <> 'lost')::float8 AS p50_ms,
+              percentile_cont(0.95) WITHIN GROUP (ORDER BY a.duration_ms)
+                FILTER (WHERE a.outcome <> 'lost')::float8 AS p95_ms
          FROM b
          LEFT JOIN job_attempts a
            ON a.finished_at >= b.t AND a.finished_at < b.t + make_interval(secs => $2)

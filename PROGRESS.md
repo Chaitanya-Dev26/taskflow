@@ -156,7 +156,7 @@ Started: 2026-11-27. Split into sub-phases, each committed separately:
 |---|---|---|
 | 5a | HTTP target mode, signed callbacks, `/v1/stats`, `contracts/` | ✅ |
 | 5b | SDKs: `@taskflow/client` (TS) and `taskflow-client` (Python) | ✅ |
-| 5c | Next.js dashboard | ⬜ |
+| 5c | Next.js dashboard | ✅ |
 | 5d | `examples/shop` integration demo | ⬜ |
 
 ### 5a — HTTP target mode, callbacks, stats ✅ (2026-11-27)
@@ -198,3 +198,35 @@ Started: 2026-11-27. Split into sub-phases, each committed separately:
 | TS SDK `tsc` + `vitest` | ✅ **14/14**: durations, the shared signature vector (string and Buffer), option mapping and auth header, **3 tries (network error → 503 → 202) reuse one idempotency key**, no auto-retry for cancel, `TaskFlowError` mapping, `waitFor` polling, **live test against the running stack** (dedupe by key + result) |
 | Python SDK `ruff` + `mypy --strict` + `pytest` | ✅ **11/11**: the same cases against a local fake server, plus a live test |
 | `npm run build` | ✅ emits `dist/*.js` + `*.d.ts` |
+it
+### 5c — Next.js dashboard ✅ (2026-11-27)
+**Built** (`dashboard/`). Next.js **16.4.6** (the current stable; the plan said 15, and this is the same framework one major later), App Router with Cache Components, React 19, Tailwind v4, TanStack Query, Recharts, **Lucide icons**.
+- **Design (your direction): monochrome, modern, clean.**
+  - Zinc tokens for light and dark (the toggle remembers your choice; the default follows the OS).
+  - Geist + Geist Mono, thin borders, soft shadows.
+  - Job states are told apart by **icon + fill**, not color: `dead` is inverted (solid), `retrying` dashed, `running` spinning, `cancelled` struck through.
+  - Queue priority shows as signal bars; attempts as dots.
+- **Pages:**
+  - **Overview:** 6 stat tiles with sparklines (dead-letter tile inverts when > 0), stacked throughput chart, run-time percentiles, queue backlog bars, recent dead letters, 15m/1h/6h/24h window.
+  - **Jobs:** state filter chips, type search, queue filter, keyset pagination, "New job" popover.
+  - **Job detail:** attempt timeline (outcome icons, worker, duration, error), terminal-style logs, details, payload/result JSON with copy, retry/cancel.
+  - **Queues:** pause/resume, Redis depth, oldest wait, per-state counts.
+  - **Workers:** live heartbeat age, current job link, processed count.
+  - **Schedules:** toggle, run-now, delete, create form with a **live "next runs" preview**.
+  - **Dead letter:** per-row retry plus filtered bulk replay.
+  - **HTTP targets:** register, signing secret shown once with copy, rotate, delete.
+- **Security:** the browser only calls `/api/tf/*`, a server-side proxy that adds the API key, so the **key is never in the client bundle** (verified: 0 matches in `.next/static`). Non-`/v1` paths → 404. `DASHBOARD_READ_ONLY=true` blocks writes for a public demo.
+- **Docker:** `output: "standalone"` image; Compose service `dashboard` on **http://localhost:3100**.
+
+**Verified**
+| Check | Result |
+|---|---|
+| `eslint` · `tsc` · `next build` | ✅ clean; all routes prerendered except `/jobs/[id]` (partial prerender) and the proxy |
+| Visual review (headless Chrome screenshots, light and dark) | ✅ overview, jobs, job detail, queues, schedules, workers. Found and fixed ISSUE-015 (metric bug) and ISSUE-016 (chart honesty) this way |
+| Proxy write path | ✅ pause → `{"paused":true}`, resume → `{"paused":false}` via `/api/tf` |
+| Read-only mode | ✅ POST → 403 `read_only`; GET → 200 |
+| API key secrecy | ✅ `grep dev-secret-key .next/static` → 0 files |
+| Docker | ✅ `docker compose up -d dashboard` → 200; proxy → api over the compose network |
+| Server tests after the stats fix | ✅ vitest 87/87 |
+
+**Issues:** ISSUE-013 … ISSUE-017 (all ✅).
