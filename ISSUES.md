@@ -284,3 +284,30 @@ Status: 🔴 open · ✅ resolved
   - The check really detects problems: TS 4.9.5 is rejected with `TS1383: Only named exports may use 'export type'`, which is why 5.0 is the documented minimum.
   - The example shop (TS 5.9) type-checks with the new build.
   - SDK unit tests 14/14.
+
+## ISSUE-030 — benchmark method too weak to trust the throughput numbers ✅ (raised by you)
+- **Phase:** 7 (review of `docs/benchmarks.md`)
+- **Symptom:** the published numbers looked precise, but a review against how serious benchmarks are done showed:
+  - the `noop` runs lasted 0.95–2.5 s and were timed by polling every 0.2 s (up to about ±20% error)
+  - one run per data point (the 127 ms p99 outlier couldn't be told apart from noise)
+  - "Postgres-bound" was stated without any measurement
+  - latency was tested at one light load and timed from the job's database insert (coordinated omission)
+  - only 3 recovery trials, mixing the host's clock with Postgres' clock
+  - the unindexed progress query loaded Postgres during the run
+  - other apps and containers were running
+- **Root cause:** the first benchmark was written to get a scaling curve quickly, not to survive scrutiny.
+- **Fix:** `bench/run.py` rebuilt:
+  - fixed time-window measurement after a warm-up, using Postgres timestamps (auto-retries with more jobs if the queue runs dry)
+  - 3 interleaved repeats, reported as median (min–max)
+  - `docker stats` CPU per service during every window
+  - open-loop latency at 25/50/80/95% of measured capacity, timed from the scheduled send time
+  - host/Postgres clock offset measured NTP-style
+  - 20 recovery trials
+  - each run deletes only its own jobs and vacuums
+  - stops safely below `--min-free-gb`; records swap and other containers
+  - stops and restarts TaskFlow's dashboard, Grafana, Prometheus and shop around the run
+  - `--quick` smoke mode
+- **Verified:**
+  - `--quick` run completed end to end (report rendered; ruff and mypy clean; stack restored with 2 workers, dashboard and shop up)
+  - the new CPU column exposed real outside noise: an unrelated Kubernetes container used **180% CPU** during the 1-worker `noop` window, dropping that result to 169 jobs/s. The report now flags this automatically.
+- **Still to do (your decision):** the full ~1.5 h run on a more powerful machine. Until then `docs/benchmarks.md` is labelled preliminary, with every caveat stated.

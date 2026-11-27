@@ -333,5 +333,27 @@ Started: 2026-11-27
   - crash recovery median **11.8 s** detect / **14.0 s** done
 - Report reviewed before committing: bars rescaled per column, recovery wording corrected (the real range is 10–20 s, since the TTL counts from the *last* heartbeat), and an analysis section added, including the one p99 outlier (127 ms at 2 workers) as measured.
 
+- **Benchmark review and upgrade (your choice A; ISSUE-030):** research against published numbers
+  (Graphile Worker, Oban, Que, Sidekiq, BullMQ) found TaskFlow's latency (~6 ms) and crash
+  recovery (~12 s) competitive. It also found gaps in the benchmark method.
+  - `bench/run.py` was rebuilt:
+    - time-window throughput with warm-up
+    - 3 interleaved repeats
+    - CPU per service
+    - open-loop latency at 25 / 50 / 80 / 95% load, timed from the scheduled send
+    - 20 recovery trials with aligned clocks
+    - per-run cleanup
+    - disk and swap guards
+    - TaskFlow extras stopped during the run
+    - an outside-noise warning
+    - `--quick` smoke mode
+  - `docs/benchmarks.md` is now labelled **preliminary**:
+    - the unproven "Postgres-bound" claim was corrected
+    - notes added on the 4 fast / 4 slow cores and the fanless laptop
+    - a comparison with other systems was added
+  - **Verified:** `--quick` smoke run end to end (throughput, latency, recovery, report). It caught
+    real outside noise (an unrelated container at 180% CPU). The stack was restored afterwards.
+  - **Full run deferred** to a more powerful machine, at your request (~1.5 h, one command).
+
 ### Next (after your approval)
 - The CI workflow file (`.github/workflows/ci.yml`), written locally only; nothing is pushed.
