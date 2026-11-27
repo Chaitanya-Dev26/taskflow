@@ -34,6 +34,9 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-027 | 7 | Postgres/Redis had no restart policy; the chaos harness relied on Docker restarting `docker kill`ed containers | ✅ resolved |
 | ISSUE-028 | 7 | **Reliability bug:** a damaged Redis AOF after an unclean shutdown kept Redis (and all of TaskFlow) down | ✅ resolved |
 | ISSUE-029 | 7 | SDK type files were built with TypeScript 7, a risk for customers on older TypeScript (raised by you) | ✅ resolved |
+| ISSUE-030 | 7 | Benchmark method too weak to trust the throughput numbers (raised by you) | ✅ resolved (full run deferred) |
+| ISSUE-031 | 7 | Some Python files were never linted (Grafana generator, shop worker, scripts) | ✅ resolved |
+| ISSUE-032 | 7 | **Build bug:** the example shop's Docker image could no longer be built (`EINTEGRITY` on the SDK tarball) | ✅ resolved |
 
 ---
 
@@ -43,6 +46,11 @@ Status: 🔴 open · ✅ resolved
 - **Root cause:** a transitive dependency of the migration CLI. The suggested `npm audit fix --force` would *downgrade* node-pg-migrate to 7.6.1 (a breaking change).
 - **Decision / fix:** accepted risk. The vulnerable code only runs at migration time on file paths we control (`-m migrations`); it never sees user input, and the API and coordinator never call it. No downgrade.
 - **Follow-up:** re-run `npm audit` in Phase 7 (CI) and upgrade when node-pg-migrate ships a patched `glob`.
+- **Phase 7 re-check (2026-11-27):** still 3 moderate, unchanged.
+  - node-pg-migrate **9.0.0 is the latest release** and still pins `glob ~13.0.0` (installed: glob 13.0.7 → minimatch 10.2.6).
+  - Patched versions exist upstream (glob 14.x, minimatch 11.x), so the only fix today would be forcing them with npm `overrides`, a combination node-pg-migrate hasn't tested. Not done without your OK.
+  - CI runs `npm audit --omit=dev --audit-level=high` in every Node job: this moderate item stays visible in the log, and any **high/critical** advisory fails the build.
+  - The other three packages (SDK, dashboard, shop) have **0 vulnerabilities**.
 
 ## ISSUE-002 — scaffolding wrote to a missing directory ✅
 - **Phase:** 1
@@ -311,3 +319,41 @@ Status: 🔴 open · ✅ resolved
   - `--quick` run completed end to end (report rendered; ruff and mypy clean; stack restored with 2 workers, dashboard and shop up)
   - the new CPU column exposed real outside noise: an unrelated Kubernetes container used **180% CPU** during the 1-worker `noop` window, dropping that result to 169 jobs/s. The report now flags this automatically.
 - **Still to do (your decision):** the full ~1.5 h run on a more powerful machine. Until then `docs/benchmarks.md` is labelled preliminary, with every caveat stated.
+
+## ISSUE-031 — some Python files were never linted ✅
+- **Phase:** 7 (writing CI)
+- **Symptom:** running Ruff over the whole repo, as CI does, found 24 findings in files that earlier lint runs never covered:
+  - `deploy/grafana/build_dashboard.py` (long lines)
+  - `examples/shop/worker/shop_tasks.py`
+  - `scripts/smoke.py`: `B905` `zip()` without `strict=`
+  - `scripts/demo_receiver.py`
+  - a code sample in `sdk/python/README.md`
+- **Root cause:** Ruff was only ever run per package (`worker/`, `sdk/python/`) and on files touched in a phase. Files outside those packages had no configuration.
+- **Fix:**
+  - a repo-wide `ruff.toml` (same rules as the worker), so `ruff check .` and `ruff format --check .` cover all Python
+  - the files formatted
+  - `strict=True` on the `zip()`
+  - the five copies of hand-written `histogram_quantile(...)` PromQL in the Grafana generator replaced by one `quantile()` helper
+- **Verified:** `ruff check .` and `ruff format --check .` clean (51 files). The regenerated Grafana dashboard is **byte-identical** (SHA-1 `b2375b4…` before and after), so the refactor changed nothing.
+
+## ISSUE-032 — the example shop's Docker image could no longer be built ✅ (latent build bug)
+- **Phase:** 7 (found while verifying the CI shop job)
+- **Symptom:** `docker compose --profile example build shop` failed with `npm error code EINTEGRITY … integrity checksum failed … wanted sha512-FSKD… but got sha512-+/aN…`. It failed with both `npm ci` and `npm install`. The running shop container still worked because it was built earlier.
+- **Root cause:**
+  - The shop depended on a packed SDK tarball (`file:../../sdk/ts/taskflow-client-0.1.0.tgz`). The tarball isn't committed and is rebuilt on every machine.
+  - The lockfile pinned the checksum of the tarball packed on the Mac by **npm 11.6.2**. Docker (and GitHub's runners) pack with **npm 10.9.9**, which produces different bytes, so the checksum can never match.
+  - The bug was hidden since the TypeScript-5 SDK change (ISSUE-029) because nothing rebuilt the shop image after it.
+- **Two wrong turns before the fix, both caught by testing:**
+  1. A local `npm ci` test in a clean copy *passed*, but only because npm reused the old tarball from the Mac's cache.
+  2. Reverting to `npm install` didn't help either.
+  From then on, every check used an empty npm cache.
+- **Fix (standard npm approach for a package that lives in the same repo):**
+  - the shop depends on the SDK folder, `file:../../sdk/ts`
+  - `examples/shop/.npmrc` sets `install-links=true`, so npm installs a **real copy** with only the SDK's published files (`dist`, `package.json`, `README.md`), as a customer gets from npm, not a symlink
+  - the lockfile entry no longer has a checksum of a build artifact (5-line lockfile diff)
+  - Dockerfile and CI now build the SDK, then use the strict `npm ci`; `npm pack` is no longer needed
+- **Verified:**
+  - the shop Docker image builds (npm 10.9.9; `npm ci` added 369 packages; `Image taskflow-shop:dev Built`)
+  - CI shop job in a fresh copy with an **empty npm cache**: SDK build → `npm ci` (363 packages) → lint exit 0 → build exit 0
+  - the installed SDK is a real directory identical to the built `dist`
+- **Not yet done:** the running shop container still uses the image built earlier. Restarting it on the new image (and running `scripts/e2e_shop.sh`) waits for your OK.

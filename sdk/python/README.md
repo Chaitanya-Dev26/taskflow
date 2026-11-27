@@ -17,7 +17,9 @@ Verify requests from TaskFlow (HTTP targets and callbacks) using the **raw** bod
 ```python
 @app.post("/jobs/invoice")
 def invoice():
-    if not verify_signature(SECRET, request.get_data(), request.headers.get("X-TaskFlow-Signature")):
+    if not verify_signature(
+        SECRET, request.get_data(), request.headers.get("X-TaskFlow-Signature")
+    ):
         abort(401)
     ...
 ```

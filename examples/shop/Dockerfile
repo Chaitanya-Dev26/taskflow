@@ -2,9 +2,9 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY sdk/ts ./sdk/ts
-RUN cd sdk/ts && npm ci && npm run build && npm pack --silent
-COPY examples/shop/package.json examples/shop/package-lock.json ./examples/shop/
-RUN cd examples/shop && npm install --no-audit --no-fund
+RUN cd sdk/ts && npm ci && npm run build
+COPY examples/shop/package.json examples/shop/package-lock.json examples/shop/.npmrc ./examples/shop/
+RUN cd examples/shop && npm ci --no-audit --no-fund
 COPY examples/shop ./examples/shop
 RUN cd examples/shop && npx next build
 

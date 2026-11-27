@@ -1,0 +1,7 @@
+# Repo-wide Ruff settings for Python outside the packages (chaos/, bench/, scripts/).
+# worker/ and sdk/python/ have their own settings in their pyproject.toml.
+line-length = 100
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

@@ -77,8 +77,11 @@ def main() -> int:
         with ThreadPoolExecutor(max_workers=16) as pool:
             for jid, job in zip(
                 list(pending),
-                pool.map(lambda j: call(args.base, args.key, "GET", f"/v1/jobs/{j}")["job"],
-                         list(pending)),
+                pool.map(
+                    lambda j: call(args.base, args.key, "GET", f"/v1/jobs/{j}")["job"],
+                    list(pending),
+                ),
+                strict=True,
             ):
                 if job["state"] in TERMINAL:
                     states[jid] = job["state"]

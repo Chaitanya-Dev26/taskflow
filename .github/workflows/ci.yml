@@ -1,0 +1,235 @@
+# TaskFlow CI: every push to main and every pull request is type-checked, linted, tested and
+# built, then the full Docker stack is started and put through a smoke test and a small chaos run.
+#
+# The Postgres/Redis service containers publish the same host ports as docker-compose.yml
+# (55432, 56379), so the test suites run here exactly as they do locally, with no CI-only config.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: "22"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  server:
+    name: Server (API + coordinator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: taskflow
+          POSTGRES_PASSWORD: taskflow
+          POSTGRES_DB: taskflow
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U taskflow -d taskflow"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7-alpine
+        ports: ["56379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - name: Type-check source
+        run: npm run typecheck
+      - name: Type-check tests
+        run: npm run typecheck:test
+      - run: npm run build
+      - name: Unit + integration tests
+        run: npm test
+      - name: Audit production dependencies (fail on high/critical)
+        run: npm audit --omit=dev --audit-level=high
+
+  python:
+    name: Worker + Python SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: taskflow
+          POSTGRES_PASSWORD: taskflow
+          POSTGRES_DB: taskflow
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U taskflow -d taskflow"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7-alpine
+        ports: ["56379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      # The worker tests migrate their own test database with the server's node-pg-migrate.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install migration tooling
+        run: npm ci
+        working-directory: server
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            worker/pyproject.toml
+            sdk/python/pyproject.toml
+      # Tools are pinned so a new release can't turn the build red without a code change.
+      - name: Install packages and tools
+        run: pip install -e ./worker -e ./sdk/python ruff==0.17.6 mypy==2.4.1 pytest==9.2.0
+      - name: Lint (all Python in the repo)
+        run: ruff check .
+      - name: Format check
+        run: ruff format --check .
+      - name: Type-check worker (strict)
+        run: mypy taskflow_worker
+        working-directory: worker
+      - name: Type-check Python SDK (strict)
+        run: mypy taskflow_client
+        working-directory: sdk/python
+      - name: Worker tests
+        run: python -m pytest -q
+        working-directory: worker
+      - name: Python SDK tests
+        run: python -m pytest -q tests
+        working-directory: sdk/python
+
+  sdk-ts:
+    name: TypeScript SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: sdk/ts
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: sdk/ts/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Customer compatibility (TypeScript 5.0 → 7)
+        run: npm run test:compat
+      - name: Audit production dependencies (fail on high/critical)
+        run: npm audit --omit=dev --audit-level=high
+
+  dashboard:
+    name: Dashboard (Next.js)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - name: Build (includes type-check)
+        run: npm run build
+      - name: Audit production dependencies (fail on high/critical)
+        run: npm audit --omit=dev --audit-level=high
+
+  shop:
+    name: Example shop (Next.js)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            sdk/ts/package-lock.json
+            examples/shop/package-lock.json
+      # The shop depends on the SDK folder (`file:../../sdk/ts`), so the SDK is built first.
+      - name: Build the TypeScript SDK
+        working-directory: sdk/ts
+        run: npm ci && npm run build
+      - run: npm ci
+        working-directory: examples/shop
+      - run: npm run lint
+        working-directory: examples/shop
+      - name: Build (includes type-check)
+        run: npm run build
+        working-directory: examples/shop
+      - name: Audit production dependencies (fail on high/critical)
+        run: npm audit --omit=dev --audit-level=high
+        working-directory: examples/shop
+
+  e2e:
+    name: End-to-end (Docker stack, smoke + chaos)
+    needs: [server, python]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: taskflow-ci
+      CHAOS_JOBS: "60"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: sdk/python/pyproject.toml
+      - name: Install test client
+        run: pip install -e ./sdk/python "psycopg[binary]>=3.2" pytest==9.2.0
+      - name: Start the stack (API, 2 coordinators, 2 workers, Postgres, Redis)
+        run: docker compose up -d --build --scale worker=2 api coordinator worker
+      - name: Wait for the API
+        run: timeout 180 bash -c 'until curl -fsS http://localhost:8080/healthz > /dev/null; do sleep 2; done'
+      - name: Smoke test
+        run: python scripts/smoke.py
+      - name: Chaos run (worker kills, Redis wipe, leader kill, API restart)
+        run: python -m pytest -q chaos
+      - name: Collect container logs
+        if: failure()
+        run: docker compose logs --no-color --timestamps > compose.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-compose-logs
+          path: compose.log
+          retention-days: 7
+      - name: Tear down
+        if: always()
+        run: docker compose down -v --remove-orphans

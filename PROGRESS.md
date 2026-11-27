@@ -316,10 +316,10 @@ ISSUE-025 ✅ (first counter event invisible to `increase()`), ISSUE-026 ✅ (Gr
 
 ---
 
-## Phase 7 — Chaos suite, benchmarks, CI ⏳
-Started: 2026-11-27
+## Phase 7 — Chaos suite, benchmarks, CI ✅
+**Completed:** 2026-11-27
 
-### Done so far
+### What was done
 - **Chaos suite** (`chaos/`): **5/5 scenarios passed at 300 jobs each**: worker kills, Redis wipe + restart, leader kill, API restart during submission, and everything at once. Results are in the final Phase 7 write-up.
 - ISSUE-027 and ISSUE-028 (found by the chaos run when Docker died) fixed.
 - **SDK compatibility (ISSUE-029, option A):** SDK built with TypeScript 5; `npm run test:compat` passes on TS 5.0 / 5.4 / 5.9 / 7.0.
@@ -355,5 +355,38 @@ Started: 2026-11-27
     real outside noise (an unrelated container at 180% CPU). The stack was restored afterwards.
   - **Full run deferred** to a more powerful machine, at your request (~1.5 h, one command).
 
-### Next (after your approval)
-- The CI workflow file (`.github/workflows/ci.yml`), written locally only; nothing is pushed.
+- **CI (`.github/workflows/ci.yml`)**, written locally; **nothing pushed**. It runs on every push to
+  `main` and on every pull request, as six jobs:
+
+  | Job | Checks |
+  |---|---|
+  | Server | type-check (source + tests), build, unit + integration tests against Postgres/Redis service containers, `npm audit` |
+  | Worker + Python SDK | Ruff lint + format (whole repo), strict mypy for both packages, worker and SDK tests |
+  | TypeScript SDK | type-check, tests, customer compatibility on TypeScript 5.0 → 7, `npm audit` |
+  | Dashboard / Example shop | ESLint, production build (includes type-check), `npm audit` |
+  | End-to-end (after Server + Python pass) | full Docker stack → smoke test → chaos run (60 jobs per scenario) → container logs uploaded on failure → torn down |
+
+  Design choices:
+  - service containers use the same ports as `docker-compose.yml`, so there's no CI-only configuration
+  - Python tools pinned (ruff 0.17.6, mypy 2.4.1, pytest 9.2.0)
+  - read-only permissions
+  - superseded PR runs are cancelled
+- **Verified:**
+  - `actionlint` 1.7.7: clean
+  - every job's commands were run on a **fresh copy containing only the files git would commit**, with Python 3.12 as in CI:
+    - server: 11 test files / 93 tests
+    - Python: ruff + mypy clean, worker 62/62, SDK 11/11
+    - TypeScript SDK: 14/14 and compatibility on TS 5.0 / 5.4 / 5.9 / 7.0
+    - dashboard and shop: lint + build
+    - shop: re-verified with an empty npm cache
+  - end-to-end steps against the local stack: smoke 200/200, chaos 5/5 at 60 jobs in 65 s
+- **Not verified here:**
+  - the run on GitHub's machines (that happens on the first push)
+  - the end-to-end job's start-from-scratch and `down -v` teardown steps, which were deliberately **not** run locally because `down -v` would wipe your local database
+- **Found and fixed while doing this:**
+  - ISSUE-031 (unlinted Python files)
+  - ISSUE-032 (the shop's Docker image could no longer be built)
+  - ISSUE-001 re-checked: still a moderate advisory with no upstream fix; CI fails only on high/critical
+- **Pending your OK:** restart the running shop container on the newly built image and run `scripts/e2e_shop.sh`.
+
+**Issues this phase:** ISSUE-027, 028, 029, 030, 031, 032 ✅. ISSUE-001 re-checked.

@@ -70,7 +70,9 @@ def main() -> None:
             # Ad-hoc target_url jobs are signed with the global secret, registered targets
             # with their own; accept either for the demo.
             ok = verify(args.target_secret, body, sig) or verify(args.signing_secret, body, sig)
-            RECEIVED.append({"kind": "target", "path": url.path, "valid_signature": ok, "body": data})
+            RECEIVED.append(
+                {"kind": "target", "path": url.path, "valid_signature": ok, "body": data}
+            )
             if not ok:
                 self._json(401, {"error": "bad signature"})
                 return
@@ -78,8 +80,10 @@ def main() -> None:
             if fail:
                 self._json(int(fail), {"error": f"simulated {fail}"})
                 return
-            self._json(200, {"handled_by": "demo_receiver", "job_id": data["job_id"],
-                             "echo": data["payload"]})
+            self._json(
+                200,
+                {"handled_by": "demo_receiver", "job_id": data["job_id"], "echo": data["payload"]},
+            )
 
         def log_message(self, *a: object) -> None:
             pass

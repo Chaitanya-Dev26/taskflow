@@ -33,5 +33,7 @@ def sales_report(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
     ctx.log(f"fetching sales summary from {SHOP_URL}")
     with urllib.request.urlopen(f"{SHOP_URL}/api/internal/sales-summary", timeout=10) as r:
         summary = json.loads(r.read())
-    ctx.log(f"orders={summary['orders']} invoiced={summary['invoiced']} revenue=${summary['revenue']}")
+    ctx.log(
+        f"orders={summary['orders']} invoiced={summary['invoiced']} revenue=${summary['revenue']}"
+    )
     return summary
