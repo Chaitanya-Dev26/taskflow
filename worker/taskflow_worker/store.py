@@ -10,8 +10,9 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 JobRow = dict[str, Any]
-# Given a job type, return its effective (max_attempts, timeout_s) defaults.
-DefaultsResolver = Callable[[str], tuple[int, int]]
+# Given a job type, return its (max_attempts, timeout_s) defaults, or None if this worker
+# has no handler for the type (then nothing is persisted: a capable worker will decide).
+DefaultsResolver = Callable[[str], tuple[int, int] | None]
 
 
 class Store:
@@ -64,7 +65,8 @@ class Store:
                       AND state IN ('queued', 'retrying', 'scheduled')
                       AND run_at <= now()
                 RETURNING id, type, queue, payload, attempts, max_attempts, timeout_s,
-                          created_at, run_at, target_url""",
+                          created_at, run_at, target_url,
+                          extract(epoch FROM now() - created_at)::float8 AS age_s""",
                 (worker_id, job_id),
             ).fetchone()
             if row is None:
@@ -79,13 +81,16 @@ class Store:
             if row["timeout_s"] is None and target is not None and row["target_url"] is None:
                 row["timeout_s"] = target["timeout_s"]
             if row["max_attempts"] is None or row["timeout_s"] is None:
-                max_attempts, timeout_s = defaults(row["type"])
-                row["max_attempts"] = row["max_attempts"] or max_attempts
-                row["timeout_s"] = row["timeout_s"] or timeout_s
-                self.conn.execute(
-                    "UPDATE jobs SET max_attempts = %s, timeout_s = %s WHERE id = %s",
-                    (row["max_attempts"], row["timeout_s"], job_id),
-                )
+                resolved = defaults(row["type"])
+                if resolved is None and (row["target_url"] or target):
+                    resolved = (3, 30)  # HTTP-target jobs: any worker can run them
+                if resolved is not None:
+                    row["max_attempts"] = row["max_attempts"] or resolved[0]
+                    row["timeout_s"] = row["timeout_s"] or resolved[1]
+                    self.conn.execute(
+                        "UPDATE jobs SET max_attempts = %s, timeout_s = %s WHERE id = %s",
+                        (row["max_attempts"], row["timeout_s"], job_id),
+                    )
             self.conn.execute(
                 "INSERT INTO job_attempts (job_id, attempt_no, worker_id) VALUES (%s, %s, %s)",
                 (job_id, row["attempts"], worker_id),
@@ -94,6 +99,39 @@ class Store:
                 "UPDATE workers SET current_job_id = %s WHERE id = %s", (job_id, worker_id)
             )
             return row
+
+    def release(self, job: JobRow, worker_id: str, delay_ms: int, reason: str) -> bool:
+        """Undo a claim without using up an attempt (this worker can't run the job type).
+
+        The attempt row is removed, the attempt counter restored, and the job re-enqueued
+        through the outbox after `delay_ms`, so a worker that has the handler can take it.
+        """
+        with self.conn.transaction():
+            row = self.conn.execute(
+                """UPDATE jobs
+                      SET attempts = attempts - 1,
+                          state = CASE WHEN attempts - 1 = 0 THEN 'queued' ELSE 'retrying' END,
+                          worker_id = NULL, started_at = NULL, last_error = %s,
+                          run_at = now() + make_interval(secs => %s / 1000.0)
+                    WHERE id = %s AND attempts = %s AND state = 'running' AND worker_id = %s
+                RETURNING queue, run_at""",
+                (reason, delay_ms, job["id"], job["attempts"], worker_id),
+            ).fetchone()
+            if row is None:
+                return False
+            self.conn.execute(
+                "DELETE FROM job_attempts WHERE job_id = %s AND attempt_no = %s",
+                (job["id"], job["attempts"]),
+            )
+            self.conn.execute(
+                "UPDATE workers SET current_job_id = NULL WHERE id = %s", (worker_id,)
+            )
+            self.conn.execute(
+                """INSERT INTO outbox (job_id, queue, target, run_at)
+                   VALUES (%s, %s, 'delayed', %s)""",
+                (job["id"], row["queue"], row["run_at"]),
+            )
+            return True
 
     def requeue_if_early(self, job_id: str) -> bool:
         """If the job is claimable but not due yet, re-add it to the delayed queue (outbox)."""

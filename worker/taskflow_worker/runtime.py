@@ -135,9 +135,11 @@ class Worker:
         self.redis.lrem(self.processing_key, 1, job_id)
         return True
 
-    def defaults_for(self, job_type: str) -> tuple[int, int]:
-        """(max_attempts, timeout_s): the @task values, else the global defaults."""
+    def defaults_for(self, job_type: str) -> tuple[int, int] | None:
+        """(max_attempts, timeout_s) from @task, else global defaults; None if no handler."""
         spec = self.registry.get(job_type)
+        if spec is None:
+            return None
         return (
             (spec.max_attempts if spec and spec.max_attempts else DEFAULT_MAX_ATTEMPTS),
             (spec.timeout if spec and spec.timeout else DEFAULT_TIMEOUT_S),
@@ -145,10 +147,17 @@ class Worker:
 
     def effective_max_attempts(self, job: JobRow) -> int:
         """Per-job value wins, then the @task default, then the global default."""
-        return int(job["max_attempts"] or self.defaults_for(job["type"])[0])
+        d = self.defaults_for(job["type"])
+        return int(job["max_attempts"] or (d[0] if d else DEFAULT_MAX_ATTEMPTS))
 
     def effective_timeout_s(self, job: JobRow) -> int:
-        return int(job["timeout_s"] or self.defaults_for(job["type"])[1])
+        d = self.defaults_for(job["type"])
+        return int(job["timeout_s"] or (d[1] if d else DEFAULT_TIMEOUT_S))
+
+    def _can_run(self, job: JobRow) -> bool:
+        return bool(
+            job.get("target_url") or job.get("registered_target") or self.registry.get(job["type"])
+        )
 
     def process(self, job_id: str) -> None:
         job = self.store.claim(job_id, self.id, self.defaults_for)
@@ -161,6 +170,9 @@ class Worker:
                 self.log.debug("skipped id (duplicate, cancelled or finished)", job_id=job_id)
             return
         log = self.log.bind(job_id=job_id, type=job["type"], attempt=job["attempts"])
+        if not self._can_run(job):
+            self._handle_unknown_type(job, log)
+            return
         ctx = JobContext(
             job_id=job_id,
             type=job["type"],
@@ -196,6 +208,21 @@ class Worker:
             log.info("job succeeded", duration_ms=duration_ms)
         else:
             log.warning("job finished but was re-assigned meanwhile; result discarded")
+
+    def _handle_unknown_type(self, job: JobRow, log: Any) -> None:
+        """Mixed fleets: another worker may have this handler. Release instead of failing,
+        unless no worker has picked the type up within the grace period."""
+        reason = f"no handler for job type {job['type']!r} on worker {self.id}"
+        if job["age_s"] < self.settings.unknown_type_grace_s:
+            self.store.release(job, self.id, self.settings.unknown_type_retry_ms, reason)
+            log.info("no handler here; released for another worker")
+            return
+        error = (
+            f"UnknownTaskError: no worker handled job type {job['type']!r} "
+            f"within {self.settings.unknown_type_grace_s}s"
+        )
+        self.store.fail_permanently(job, self.id, error, "failed", 0)
+        log.warning("unknown job type past grace period -> dead letter")
 
     def _on_failure(
         self,

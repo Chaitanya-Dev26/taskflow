@@ -117,14 +117,53 @@ def test_handler_exception_on_last_attempt_marks_job_dead(
     assert err == "ValueError: bad input"
 
 
-def test_unknown_job_type_fails_cleanly(
+def test_unknown_job_type_is_released_not_failed_and_runs_on_a_capable_worker(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis
+) -> None:
+    """Mixed fleet: a worker without the handler must hand the job to one that has it."""
+    jid = insert_job(db, "shop_email")
+    r.lpush("tf:q:default", jid)
+    worker.run_once()  # this worker has no handler for shop_email
+
+    row = db.execute(
+        "SELECT state, attempts, max_attempts, last_error FROM jobs WHERE id = %s", (jid,)
+    ).fetchone()
+    assert row is not None
+    state, attempts, max_attempts, err = row
+    assert (state, attempts, max_attempts) == ("queued", 0, None)  # no attempt used, no defaults
+    assert "no handler" in err
+    assert db.execute("SELECT count(*) FROM job_attempts WHERE job_id = %s", (jid,)).fetchone() == (
+        0,
+    )
+    assert db.execute("SELECT target FROM outbox WHERE job_id = %s", (jid,)).fetchone() == (
+        "delayed",
+    )
+
+    # A shop worker that has the handler (with its own @task defaults) picks it up.
+    shop_registry = Registry()
+    add(shop_registry, "shop_email", lambda ctx, p: {"sent": True}, max_attempts=7)
+    shop = Worker(
+        worker.settings, shop_registry, store=worker.store, redis_client=r, worker_id="shop-1"
+    )
+    worker.store.register_worker("shop-1", "h", 2, ["default"])
+    db.execute("UPDATE jobs SET run_at = now() WHERE id = %s", (jid,))
+    r.lpush("tf:q:default", jid)
+    shop.run_once()
+    final = db.execute(
+        "SELECT state, attempts, max_attempts FROM jobs WHERE id = %s", (jid,)
+    ).fetchone()
+    assert final == ("succeeded", 1, 7)
+
+
+def test_unknown_job_type_is_dead_lettered_after_the_grace_period(
     worker: Worker, db: psycopg.Connection[Any], r: redis.Redis
 ) -> None:
     jid = insert_job(db, "nobody_handles_this")
+    db.execute("UPDATE jobs SET created_at = now() - interval '1 hour' WHERE id = %s", (jid,))
     r.lpush("tf:q:default", jid)
     worker.run_once()
     state, _, _, err = job(db, jid)
-    assert state == "dead" and "no handler registered" in err
+    assert state == "dead" and "no worker handled job type" in err
 
 
 def test_claim_fills_effective_defaults_into_the_row(

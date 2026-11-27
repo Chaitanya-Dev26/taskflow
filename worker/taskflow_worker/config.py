@@ -47,6 +47,10 @@ class Settings(BaseModel):
     alive_ttl_s: int = 15
     signing_secret: str = "dev-signing-secret-change-me"
     allow_private_targets: bool = False
+    # A job whose type no worker in this fleet can handle is released back to the queue
+    # (another worker may have the handler). After this grace period it is dead-lettered.
+    unknown_type_grace_s: int = 600
+    unknown_type_retry_ms: int = 1000
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -69,6 +73,7 @@ class Settings(BaseModel):
             ("ALIVE_TTL_S", "alive_ttl_s"),
             ("TASKFLOW_SIGNING_SECRET", "signing_secret"),
             ("ALLOW_PRIVATE_TARGETS", "allow_private_targets"),
+            ("UNKNOWN_TYPE_GRACE_S", "unknown_type_grace_s"),
         ):
             if v := env.get(key):
                 data[field] = v
