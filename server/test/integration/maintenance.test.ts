@@ -54,6 +54,9 @@ describe("Postgres-side sweep (stale running jobs)", () => {
       [id, status, heartbeatAgoS],
     );
   }
+  async function setCurrent(workerId: string, jobId: string) {
+    await db.query(`UPDATE workers SET current_job_id = $2 WHERE id = $1`, [workerId, jobId]);
+  }
   async function running(workerId: string) {
     const id = await insertJob(db, { state: "running", attempts: 1, max_attempts: 3, worker_id: workerId });
     await db.query(`INSERT INTO job_attempts (job_id, attempt_no, worker_id) VALUES ($1, 1, $2)`, [id, workerId]);
@@ -68,11 +71,19 @@ describe("Postgres-side sweep (stale running jobs)", () => {
     const a = await running("stale");
     const b = await running("dead");
     const c = await running("ghost"); // no workers row at all
+    await setCurrent("stale", a);
 
     const out = await new Reaper(db, redis, logger).sweepStaleRunning(60);
     expect(out).toEqual({ [a]: "requeued", [b]: "requeued", [c]: "requeued" });
     const { rows } = await db.query(`SELECT state FROM jobs WHERE id = $1`, [ok]);
     expect(rows[0].state).toBe("running");
+    // ISSUE-018: the stale worker rows themselves are retired too; healthy ones untouched.
+    const ws = await db.query(`SELECT id, status, current_job_id FROM workers ORDER BY id`);
+    expect(ws.rows).toEqual([
+      { id: "dead", status: "dead", current_job_id: null },
+      { id: "fresh", status: "active", current_job_id: null },
+      { id: "stale", status: "dead", current_job_id: null },
+    ]);
     const lost = await db.query(`SELECT error FROM job_attempts WHERE outcome = 'lost'`);
     expect(lost.rows).toHaveLength(3);
     expect(lost.rows[0].error).toContain("no heartbeat in postgres for 60s");

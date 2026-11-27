@@ -81,6 +81,17 @@ export class Reaper {
     for (const r of rows) {
       out[r.id] = await this.recoverJob(r.id, r.worker_id, `no heartbeat in postgres for ${staleAfterS}s`);
     }
+    // Also retire the stale workers themselves (ISSUE-018). Without this, a worker that died
+    // while invisible to the Redis reaper (e.g. after a Redis wipe) stays "active" forever,
+    // still pointing at a job that has long since been recovered.
+    const { rows: retired } = await this.db.query<{ id: string }>(
+      `UPDATE workers SET status = 'dead', current_job_id = NULL
+        WHERE status IN ('active', 'stopping')
+          AND last_heartbeat_at < now() - make_interval(secs => $1)
+        RETURNING id`,
+      [staleAfterS],
+    );
+    if (retired.length) this.logger.warn({ workers: retired.map((w) => w.id) }, "marked stale workers dead (postgres sweep)");
     if (rows.length) this.logger.warn({ jobs: out }, "recovered jobs stuck on stale workers (postgres sweep)");
     return out;
   }

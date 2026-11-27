@@ -22,6 +22,8 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-015 | 5c | **Metric bug:** p50/p95 run time included `lost` attempts (detection latency, ~65 s) | ✅ resolved |
 | ISSUE-016 | 5c | Charts misrepresented data (interpolated across idle gaps; bars re-animated every poll) | ✅ resolved |
 | ISSUE-017 | 5c | Chrome DevTools tool unusable (its profile was locked by another running browser) | ✅ worked around |
+| ISSUE-018 | 5c | **Bug (found by you):** a dead worker showed as "active" and "running" a job forever | ✅ resolved |
+| ISSUE-019 | 5d | **Bug:** a worker without the handler dead-lettered jobs other workers could run | ✅ resolved (uncommitted until 5d) |
 
 ---
 
@@ -143,3 +145,18 @@ Status: 🔴 open · ✅ resolved
 - **Symptom:** `The browser is already running for ~/.cache/chrome-devtools-mcp/chrome-profile`.
 - **Root cause:** another Chrome instance is using that profile, possibly another session of yours, so I left it alone.
 - **Workaround:** screenshots with headless Chrome and a throwaway profile in the session scratch folder (`--headless=new --user-data-dir=<scratch> --virtual-time-budget=6000 --screenshot`). Light mode was forced with `--blink-settings=preferredColorScheme=1`.
+
+## ISSUE-018 — dead worker shown as "active" forever ✅ (found by you while testing the dashboard)
+- **Phase:** found during the 5c review; root cause in Phase 4
+- **Symptom:** Workers page: `321238ad4a82-1-f3b1 · high · default · low · 61e04ddc`, still "running" 36 minutes after its container was killed.
+- **What happened:** this is the worker killed with `kill -9` right after a Redis `FLUSHALL` in the Phase 4 e2e test. Its job `61e04ddc` was correctly recovered by the Postgres sweep (attempt 1 `lost`, attempt 2 `succeeded` on another worker), so no data was lost.
+- **Root cause:** `Reaper.sweepStaleRunning()` recovered the *jobs* of stale workers but never updated the *worker rows*. The Redis reaper does mark workers dead, but after a Redis wipe the worker isn't in `tf:workers`, so nothing ever retired it. Its row stayed `active` with a stale `current_job_id`.
+- **Fix:** each sweep tick also runs `UPDATE workers SET status='dead', current_job_id=NULL WHERE status IN ('active','stopping') AND last_heartbeat_at < now() - 60s`.
+- **Verified:** `maintenance.test.ts` asserts the stale and dead workers are retired, their current job is cleared, and the healthy worker is untouched (vitest 87/87). Deployed to the running coordinators: within one tick the log showed `marked stale workers dead (postgres sweep) ["321238ad4a82-1-f3b1"]`, and the Workers page now lists only the 2 real workers as active.
+
+## ISSUE-019 — wrong worker dead-lettered jobs it couldn't handle ✅
+- **Phase:** found while designing 5d (the example shop runs its own worker next to the core workers)
+- **Symptom (by design review, then a test):** since Phase 1, a worker that dequeued a job type it had no handler for marked the job `dead`. It also saved *its* default `max_attempts`/`timeout` into the job at claim time.
+- **Impact:** in any mixed fleet (several teams or apps sharing queues), jobs would be dead-lettered or get the wrong retry budget, depending on which worker happened to pick them up.
+- **Fix:** the worker **releases** the job (claim undone, attempt counter restored, attempt row removed, re-enqueued via the outbox after 1 s) so a capable worker can take it. Dead-lettering happens only if no worker handled the type within `UNKNOWN_TYPE_GRACE_S` (600 s). Defaults are saved only by a worker that has the handler.
+- **Verified:** pytest 54/54. A new two-worker test shows a job released by a worker without the handler and then run by the "shop" worker with the shop's `@task(max_attempts=7)`; a separate test covers dead-lettering after the grace period.
