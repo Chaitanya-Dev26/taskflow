@@ -1,0 +1,123 @@
+"""Worker against real Postgres + Redis (Redis DB 15, database taskflow_test)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import psycopg
+import redis
+
+from taskflow_worker.context import JobContext
+from taskflow_worker.registry import Registry
+from taskflow_worker.runtime import Worker
+
+from .conftest import add
+
+
+def insert_job(db: psycopg.Connection[Any], type_: str, queue: str = "default", **cols: Any) -> str:
+    row = db.execute(
+        """INSERT INTO jobs (type, queue, state, max_attempts)
+           VALUES (%s, %s, 'queued', %s) RETURNING id""",
+        (type_, queue, cols.get("max_attempts")),
+    ).fetchone()
+    assert row is not None
+    return str(row[0])
+
+
+def job(db: psycopg.Connection[Any], job_id: str) -> tuple[Any, ...]:
+    row = db.execute(
+        "SELECT state, attempts, result, last_error FROM jobs WHERE id = %s", (job_id,)
+    ).fetchone()
+    assert row is not None
+    return tuple(row)
+
+
+def test_runs_a_job_to_success_and_records_attempt_and_logs(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+) -> None:
+    def hello(ctx: JobContext, payload: dict[str, Any]) -> dict[str, Any]:
+        ctx.log("hi there")
+        return {"echo": payload, "attempt": ctx.attempt}
+
+    add(registry, "hello", hello)
+    jid = insert_job(db, "hello")
+    r.lpush("tf:q:default", jid)
+
+    assert worker.run_once() is True
+    state, attempts, result, err = job(db, jid)
+    assert (state, attempts, err) == ("succeeded", 1, None)
+    assert result == {"echo": {}, "attempt": 1}
+    outcome = db.execute("SELECT outcome FROM job_attempts WHERE job_id = %s", (jid,)).fetchone()
+    assert outcome is not None and outcome[0] == "succeeded"
+    logs = db.execute("SELECT message FROM job_logs WHERE job_id = %s", (jid,)).fetchall()
+    assert [row[0] for row in logs] == ["hi there"]
+    assert r.llen(worker.processing_key) == 0, "processing list must be cleaned up"
+
+
+def test_duplicate_ids_in_redis_run_the_job_only_once(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+) -> None:
+    calls: list[str] = []
+    add(registry, "count", lambda ctx, p: calls.append(ctx.job_id))
+    jid = insert_job(db, "count")
+    r.lpush("tf:q:default", jid, jid)  # e.g. the relay crashed after push, before delete
+
+    assert worker.run_once() and worker.run_once()
+    assert calls == [jid]
+    assert job(db, jid)[:2] == ("succeeded", 1)
+
+
+def test_higher_priority_queue_is_served_first(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+) -> None:
+    order: list[str] = []
+    add(registry, "rec", lambda ctx, p: order.append(ctx.queue))
+    r.lpush("tf:q:low", insert_job(db, "rec", "low"))
+    r.lpush("tf:q:high", insert_job(db, "rec", "high"))
+    r.lpush("tf:q:default", insert_job(db, "rec", "default"))
+    while worker.run_once():
+        pass
+    assert order == ["high", "default", "low"]
+
+
+def test_paused_queue_is_skipped(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+) -> None:
+    add(registry, "rec", lambda ctx, p: None)
+    r.lpush("tf:q:high", insert_job(db, "rec", "high"))
+    r.sadd("tf:paused", "high")
+    assert worker.run_once() is False
+    r.srem("tf:paused", "high")
+    assert worker.run_once() is True
+
+
+def test_handler_exception_marks_job_dead_with_error(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+) -> None:
+    def boom(ctx: JobContext, payload: dict[str, Any]) -> None:
+        raise ValueError("bad input")
+
+    add(registry, "boom", boom)
+    jid = insert_job(db, "boom")
+    r.lpush("tf:q:default", jid)
+    worker.run_once()
+    state, _, _, err = job(db, jid)
+    assert state == "dead"
+    assert err == "ValueError: bad input"
+
+
+def test_unknown_job_type_fails_cleanly(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis
+) -> None:
+    jid = insert_job(db, "nobody_handles_this")
+    r.lpush("tf:q:default", jid)
+    worker.run_once()
+    state, _, _, err = job(db, jid)
+    assert state == "dead" and "no handler registered" in err
+
+
+def test_effective_max_attempts_resolution(worker: Worker, registry: Registry) -> None:
+    add(registry, "t", lambda c, p: None, max_attempts=7)
+    assert worker.effective_max_attempts({"type": "t", "max_attempts": None}) == 7
+    assert worker.effective_max_attempts({"type": "t", "max_attempts": 2}) == 2
+    assert worker.effective_max_attempts({"type": "other", "max_attempts": None}) == 3

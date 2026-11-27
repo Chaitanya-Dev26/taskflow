@@ -1,0 +1,130 @@
+import pg from "pg";
+import type { Db } from "../db/pool.js";
+import type { Logger } from "../lib/logger.js";
+import type { Redis } from "../redis/client.js";
+import { keys } from "../redis/keys.js";
+
+interface OutboxRow {
+  id: string;
+  job_id: string;
+  queue: string;
+  target: "ready" | "delayed";
+  run_at: Date;
+}
+
+export interface RelayOptions {
+  pollMs: number;
+  batchSize: number;
+}
+
+/**
+ * Outbox relay: the ONLY component that writes job ids into Redis ready/delayed queues.
+ *
+ * Per batch: lock outbox rows (SKIP LOCKED so several relays could coexist), push ids to
+ * Redis, then delete the rows and commit. A crash after the Redis push but before COMMIT
+ * re-pushes the same ids later — harmless, because workers claim jobs with a conditional
+ * UPDATE in Postgres, so a duplicate id is simply skipped.
+ */
+export class OutboxRelay {
+  private listener: pg.Client | null = null;
+  private timer: NodeJS.Timeout | null = null;
+  private draining = false;
+  private rerun = false;
+  private stopped = false;
+
+  constructor(
+    private readonly db: Db,
+    private readonly redis: Redis,
+    private readonly databaseUrl: string,
+    private readonly logger: Logger,
+    private readonly opts: RelayOptions,
+  ) {}
+
+  async start(): Promise<void> {
+    this.stopped = false;
+    await this.listen();
+    this.timer = setInterval(() => void this.trigger(), this.opts.pollMs);
+    void this.trigger();
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    await this.listener?.end().catch(() => {});
+    this.listener = null;
+    while (this.draining) await new Promise((r) => setTimeout(r, 10));
+  }
+
+  /** LISTEN for inserts so jobs reach Redis in ~ms instead of waiting for the poll. */
+  private async listen(): Promise<void> {
+    const client = new pg.Client({ connectionString: this.databaseUrl });
+    client.on("notification", () => void this.trigger());
+    client.on("error", (err) => {
+      this.logger.warn({ err }, "relay LISTEN connection lost; falling back to polling and reconnecting");
+      this.listener = null;
+      if (!this.stopped) setTimeout(() => void this.listen().catch(() => {}), 1000);
+    });
+    await client.connect();
+    await client.query("LISTEN tf_outbox");
+    this.listener = client;
+  }
+
+  /** Coalesce triggers: never run two drains at once, but don't miss a wake-up either. */
+  async trigger(): Promise<void> {
+    if (this.stopped) return;
+    if (this.draining) {
+      this.rerun = true;
+      return;
+    }
+    this.draining = true;
+    try {
+      do {
+        this.rerun = false;
+        while ((await this.drainBatch()) === this.opts.batchSize) {
+          /* keep draining full batches */
+        }
+      } while (this.rerun && !this.stopped);
+    } catch (err) {
+      this.logger.error({ err }, "outbox relay batch failed; will retry on next tick");
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  /** Relay one batch. Returns the number of rows relayed. */
+  async drainBatch(): Promise<number> {
+    const client = await this.db.connect();
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query<OutboxRow>(
+        `SELECT id, job_id, queue, target, run_at FROM outbox
+         ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED`,
+        [this.opts.batchSize],
+      );
+      if (rows.length === 0) {
+        await client.query("COMMIT");
+        return 0;
+      }
+
+      const pipeline = this.redis.multi();
+      for (const row of rows) {
+        if (row.target === "delayed") pipeline.zadd(keys.delayed, row.run_at.getTime(), row.job_id);
+        else pipeline.lpush(keys.queue(row.queue), row.job_id);
+      }
+      const results = await pipeline.exec();
+      const failed = results?.find(([err]) => err);
+      if (!results || failed) throw failed?.[0] ?? new Error("redis MULTI aborted");
+
+      await client.query(`DELETE FROM outbox WHERE id = ANY($1::bigint[])`, [rows.map((r) => r.id)]);
+      await client.query("COMMIT");
+      this.logger.debug({ count: rows.length }, "relayed outbox batch");
+      return rows.length;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+}

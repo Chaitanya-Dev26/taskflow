@@ -1,0 +1,20 @@
+import path from "node:path";
+import { z } from "zod";
+
+const EnvSchema = z.object({
+  NODE_ENV: z.string().default("development"),
+  DATABASE_URL: z.string().default("postgres://taskflow:taskflow@localhost:55432/taskflow"),
+  REDIS_URL: z.string().default("redis://localhost:56379"),
+  TASKFLOW_API_KEY: z.string().min(8).default("dev-secret-key"),
+  PORT: z.coerce.number().int().positive().default(8080),
+  LOG_LEVEL: z.string().default("info"),
+  LUA_DIR: z.string().default(path.resolve(process.cwd(), "../lua")),
+  RELAY_POLL_MS: z.coerce.number().int().positive().default(500),
+  RELAY_BATCH_SIZE: z.coerce.number().int().positive().default(500),
+});
+
+export type Config = z.infer<typeof EnvSchema>;
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  return EnvSchema.parse(env);
+}

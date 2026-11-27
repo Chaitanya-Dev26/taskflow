@@ -1,0 +1,116 @@
+import request from "supertest";
+import { describe, expect, it } from "vitest";
+import { createApp } from "../../src/api/app.js";
+import type { JobDetail, JobRow, JobsRepo, NewJob } from "../../src/db/jobs.js";
+import { createLogger } from "../../src/lib/logger.js";
+
+const KEY = "test-key-123";
+
+function fakeRepo(): JobsRepo & { created: NewJob[] } {
+  const created: NewJob[] = [];
+  const rows = new Map<string, JobRow>();
+  return {
+    created,
+    async create(job) {
+      created.push(job);
+      const row: JobRow = {
+        id: "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b",
+        type: job.type,
+        queue: job.queue,
+        payload: job.payload,
+        state: "queued",
+        attempts: 0,
+        max_attempts: job.maxAttempts ?? null,
+        timeout_s: job.timeoutS ?? null,
+        run_at: new Date(),
+        idempotency_key: null,
+        worker_id: null,
+        last_error: null,
+        result: null,
+        created_at: new Date(),
+        started_at: null,
+        finished_at: null,
+      };
+      rows.set(row.id, row);
+      return row;
+    },
+    async get(id) {
+      const row = rows.get(id);
+      return row ? ({ ...row, attempts_detail: [], logs: [] } satisfies JobDetail) : null;
+    },
+  };
+}
+
+function app(repo = fakeRepo()) {
+  return { repo, http: request(createApp({ jobs: repo, apiKey: KEY, logger: createLogger("test", "silent") })) };
+}
+
+describe("auth", () => {
+  it("rejects requests without an API key", async () => {
+    const res = await app().http.post("/v1/jobs").send({ type: "noop" });
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe("unauthorized");
+  });
+
+  it("rejects a wrong API key of the same length", async () => {
+    const res = await app().http.post("/v1/jobs").set("x-api-key", "test-key-999").send({ type: "noop" });
+    expect(res.status).toBe(401);
+  });
+
+  it("leaves health endpoints public", async () => {
+    const res = await app().http.get("/healthz");
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("POST /v1/jobs", () => {
+  it("creates a job with defaults and returns 202 + Location", async () => {
+    const { repo, http } = app();
+    const res = await http.post("/v1/jobs").set("x-api-key", KEY).send({ type: "send_email", payload: { to: "a@b.c" } });
+    expect(res.status).toBe(202);
+    expect(res.headers.location).toBe(`/v1/jobs/${res.body.job.id}`);
+    expect(repo.created[0]).toEqual({ type: "send_email", queue: "default", payload: { to: "a@b.c" }, maxAttempts: undefined, timeoutS: undefined });
+  });
+
+  it("passes explicit queue / max_attempts / timeout through", async () => {
+    const { repo, http } = app();
+    await http.post("/v1/jobs").set("x-api-key", KEY).send({ type: "x", queue: "high", max_attempts: 7, timeout_s: 90 });
+    expect(repo.created[0]).toMatchObject({ queue: "high", maxAttempts: 7, timeoutS: 90 });
+  });
+
+  it.each([
+    [{}, "type"],
+    [{ type: "has space" }, "type"],
+    [{ type: "x", queue: "urgent" }, "queue"],
+    [{ type: "x", max_attempts: 0 }, "max_attempts"],
+    [{ type: "x", max_attempts: 26 }, "max_attempts"],
+    [{ type: "x", timeout_s: 3601 }, "timeout_s"],
+    [{ type: "x", payload: [1, 2] }, "payload"],
+  ])("rejects invalid body %j", async (body, field) => {
+    const res = await app().http.post("/v1/jobs").set("x-api-key", KEY).send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.map((d: { path: string }) => d.path)).toContain(field);
+  });
+
+  it("returns 400 for malformed JSON", async () => {
+    const res = await app().http.post("/v1/jobs").set("x-api-key", KEY).set("content-type", "application/json").send("{nope");
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("invalid_json");
+  });
+});
+
+describe("GET /v1/jobs/:id", () => {
+  it("404s for unknown ids and 400s for non-uuids", async () => {
+    const { http } = app();
+    expect((await http.get("/v1/jobs/6f1c2a8e-3b4d-4e5f-8a9b-000000000000").set("x-api-key", KEY)).status).toBe(404);
+    expect((await http.get("/v1/jobs/not-a-uuid").set("x-api-key", KEY)).status).toBe(400);
+  });
+
+  it("returns a created job", async () => {
+    const { http } = app();
+    const created = await http.post("/v1/jobs").set("x-api-key", KEY).send({ type: "noop" });
+    const res = await http.get(`/v1/jobs/${created.body.job.id}`).set("x-api-key", KEY);
+    expect(res.status).toBe(200);
+    expect(res.body.job.type).toBe("noop");
+  });
+});

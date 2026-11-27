@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "taskflow-worker"
+version = "0.1.0"
+description = "Worker runtime for TaskFlow: run your own Python handlers for TaskFlow jobs"
+requires-python = ">=3.11"
+dependencies = [
+  "redis>=5.0",
+  "psycopg[binary]>=3.2",
+  "pydantic>=2.7",
+  "structlog>=24.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+
+[project.scripts]
+taskflow-worker = "taskflow_worker.cli:main"
+
+[tool.setuptools]
+packages = ["taskflow_worker"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
