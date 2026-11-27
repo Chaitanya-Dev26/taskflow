@@ -326,6 +326,12 @@ Started: 2026-11-27
 
 - **Server checks (your decision B):** keep TypeScript 7, **no ESLint** for the server. Strict type checking now also covers the **test files** (`npm run typecheck:test`, 12 files, 0 errors; a deliberate error was caught). Linting still exists elsewhere: Ruff (worker, chaos, bench) and ESLint (dashboard, shop).
 
+- **Benchmarks (your approval C):** `bench/run.py` measured drain throughput at 1/2/4/8 workers, latency under steady load and crash recovery → **`docs/benchmarks.md`** (raw numbers in `docs/benchmarks.json`; `--report-only` re-renders the report). Headlines on an Apple M2 laptop with everything in one Docker VM:
+  - 10 ms jobs: **70 → 140 → 280 → 446 jobs/s** (2.0× / 4.0× / 6.3×)
+  - empty jobs: 797 → 2 116 jobs/s (Postgres-bound)
+  - median **6 ms** submit → start, **18 ms** end-to-end
+  - crash recovery median **11.8 s** detect / **14.0 s** done
+- Report reviewed before committing: bars rescaled per column, recovery wording corrected (the real range is 10–20 s, since the TTL counts from the *last* heartbeat), and an analysis section added, including the one p99 outlier (127 ms at 2 workers) as measured.
+
 ### Next (after your approval)
-- **C:** run the benchmarks (~5–8 min, shop worker paused).
-- Then: the CI workflow file.
+- The CI workflow file (`.github/workflows/ci.yml`), written locally only; nothing is pushed.

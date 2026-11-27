@@ -1,0 +1,114 @@
+{
+  "noop": [
+    {
+      "workers": 1,
+      "jobs": 2000,
+      "seconds": 2.51,
+      "jobs_per_s": 797.1
+    },
+    {
+      "workers": 2,
+      "jobs": 2000,
+      "seconds": 2.0,
+      "jobs_per_s": 998.1
+    },
+    {
+      "workers": 4,
+      "jobs": 2000,
+      "seconds": 1.38,
+      "jobs_per_s": 1448.1
+    },
+    {
+      "workers": 8,
+      "jobs": 2000,
+      "seconds": 0.95,
+      "jobs_per_s": 2115.7
+    }
+  ],
+  "sleepy": [
+    {
+      "workers": 1,
+      "jobs": 1000,
+      "seconds": 14.2,
+      "jobs_per_s": 70.4
+    },
+    {
+      "workers": 2,
+      "jobs": 1000,
+      "seconds": 7.13,
+      "jobs_per_s": 140.2
+    },
+    {
+      "workers": 4,
+      "jobs": 1000,
+      "seconds": 3.57,
+      "jobs_per_s": 280.1
+    },
+    {
+      "workers": 8,
+      "jobs": 1000,
+      "seconds": 2.24,
+      "jobs_per_s": 446.4
+    }
+  ],
+  "lat": [
+    {
+      "workers": 1,
+      "rate": 50,
+      "jobs": 750,
+      "wait_p50": 5.6,
+      "wait_p95": 13.1,
+      "wait_p99": 22.0,
+      "e2e_p50": 18.1,
+      "e2e_p95": 26.0,
+      "e2e_p99": 35.0
+    },
+    {
+      "workers": 2,
+      "rate": 50,
+      "jobs": 750,
+      "wait_p50": 6.1,
+      "wait_p95": 28.3,
+      "wait_p99": 126.6,
+      "e2e_p50": 18.6,
+      "e2e_p95": 49.2,
+      "e2e_p99": 140.5
+    },
+    {
+      "workers": 4,
+      "rate": 50,
+      "jobs": 750,
+      "wait_p50": 5.9,
+      "wait_p95": 13.5,
+      "wait_p99": 40.9,
+      "e2e_p50": 18.4,
+      "e2e_p95": 26.4,
+      "e2e_p99": 58.7
+    },
+    {
+      "workers": 8,
+      "rate": 50,
+      "jobs": 750,
+      "wait_p50": 5.5,
+      "wait_p95": 13.6,
+      "wait_p99": 23.0,
+      "e2e_p50": 18.0,
+      "e2e_p95": 27.1,
+      "e2e_p99": 38.0
+    }
+  ],
+  "rec": [
+    {
+      "detect_s": 11.433772,
+      "complete_s": 13.580505
+    },
+    {
+      "detect_s": 16.895343,
+      "complete_s": 19.027849
+    },
+    {
+      "detect_s": 11.847765,
+      "complete_s": 14.042218
+    }
+  ]
+}

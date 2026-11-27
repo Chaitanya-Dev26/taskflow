@@ -75,7 +75,10 @@ def scale_workers(n: int) -> None:
 def submit_many(tag: str, n: int, type_: str, payload: dict[str, Any]) -> list[str]:
     def one(i: int) -> str:
         return tf.enqueue(
-            type_, {**payload, "bench": tag, "i": i}, queue="default", idempotency_key=f"{tag}:{i}"
+            type_,
+            {**payload, "bench": tag, "i": i},
+            queue="default",
+            idempotency_key=f"{tag}:{i}",
         )["id"]
 
     with ThreadPoolExecutor(max_workers=32) as pool:
@@ -86,7 +89,8 @@ def wait_done(tag: str, n: int, timeout_s: float = 600) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         (done,) = q(
-            "SELECT count(*) FROM jobs WHERE payload->>'bench' = %s AND state = 'succeeded'", tag
+            "SELECT count(*) FROM jobs WHERE payload->>'bench' = %s AND state = 'succeeded'",
+            tag,
         )[0]
         if done >= n:
             return
@@ -214,7 +218,17 @@ def main() -> None:
     ap.add_argument("--workers", default="1,2,4,8")
     ap.add_argument("--jobs", type=int, default=2000)
     ap.add_argument("--recovery-trials", type=int, default=3)
+    ap.add_argument(
+        "--report-only",
+        action="store_true",
+        help="re-render docs/benchmarks.md from the raw numbers in docs/benchmarks.json",
+    )
     a = ap.parse_args()
+    raw = REPO / "docs" / "benchmarks.json"
+    if a.report_only:
+        r = json.loads(raw.read_text())
+        write_report(machine(), r["noop"], r["sleepy"], r["lat"], r["rec"], r["noop"][0]["jobs"])
+        return
     counts = [int(x) for x in a.workers.split(",")]
 
     compose("--profile", "example", "stop", "shop-worker")  # only core workers during benchmarks
@@ -238,11 +252,16 @@ def main() -> None:
     finally:
         compose("up", "-d", "--scale", "worker=2", "worker")
         compose("--profile", "example", "start", "shop-worker")
+    raw.write_text(
+        json.dumps({"noop": noop, "sleepy": sleepy, "lat": lat, "rec": rec}, indent=2) + "\n"
+    )
     write_report(machine(), noop, sleepy, lat, rec, a.jobs)
 
 
 def write_report(m, noop, sleepy, lat, rec, jobs) -> None:
-    top = max(r["jobs_per_s"] for r in noop + sleepy)
+    # Bars are scaled per column so each shows its own scaling curve.
+    top_noop = max(r["jobs_per_s"] for r in noop)
+    top_sleep = max(r["jobs_per_s"] for r in sleepy)
     base_noop, base_sleep = noop[0]["jobs_per_s"], sleepy[0]["jobs_per_s"]
     lines = [
         "# TaskFlow benchmarks",
@@ -263,8 +282,8 @@ def write_report(m, noop, sleepy, lat, rec, jobs) -> None:
     ]
     for a_, b_ in zip(noop, sleepy, strict=True):
         lines.append(
-            f"| {a_['workers']} | **{a_['jobs_per_s']}** | `{bar(a_['jobs_per_s'], top)}` | {a_['jobs_per_s'] / base_noop:.1f}× "
-            f"| **{b_['jobs_per_s']}** | `{bar(b_['jobs_per_s'], top)}` | {b_['jobs_per_s'] / base_sleep:.1f}× |"
+            f"| {a_['workers']} | **{a_['jobs_per_s']}** | `{bar(a_['jobs_per_s'], top_noop)}` | {a_['jobs_per_s'] / base_noop:.1f}× "
+            f"| **{b_['jobs_per_s']}** | `{bar(b_['jobs_per_s'], top_sleep)}` | {b_['jobs_per_s'] / base_sleep:.1f}× |"
         )
     lines += [
         "",
@@ -281,7 +300,9 @@ def write_report(m, noop, sleepy, lat, rec, jobs) -> None:
     lines += [
         "",
         "## 3. Crash recovery (`kill -9` the worker running a job)",
-        "`detect` = kill → attempt marked `lost` and job requeued (heartbeat TTL 15 s + reaper tick ≤ 5 s). `complete` = kill → job succeeded on another worker (incl. the 2 s handler).",
+        "`detect` = kill → attempt marked `lost` and job requeued. `complete` = kill → job succeeded on another worker (incl. the 2 s handler).",
+        "",
+        "Expected detect range ≈ **10–20 s**: the alive key expires 15 s after the worker's *last* heartbeat (sent every 5 s, so up to 5 s before the kill), and the reaper checks every 5 s.",
         "",
         "| Trial | detect | complete |",
         "|---:|---:|---:|",
@@ -294,10 +315,21 @@ def write_report(m, noop, sleepy, lat, rec, jobs) -> None:
         "",
         "Recovery time is a configuration trade-off: `ALIVE_TTL_S` (15 s) and `REAPER_INTERVAL_MS` (5 s) bound it. Lower values detect crashes faster but risk reaping a worker that is merely slow (at-least-once makes that safe, but it wastes work).",
         "",
+        "## What the numbers say",
+        "",
+        f"- **TaskFlow's own overhead is small.** One worker completes {base_noop:.0f} empty jobs/s (≈{1000 / base_noop:.1f} ms per job: Lua dequeue, a Postgres claim transaction, the outcome transaction). With a 10 ms handler, one worker does {base_sleep:.0f} jobs/s ≈ {1000 / base_sleep:.1f} ms per job, i.e. ~{1000 / base_sleep - 10:.0f} ms of overhead on top of the handler (including a `ctx.log` insert).",
+        f"- **Realistic (I/O-bound) jobs scale almost linearly:** {sleepy[1]['jobs_per_s'] / base_sleep:.1f}× at 2 workers, {sleepy[2]['jobs_per_s'] / base_sleep:.1f}× at 4, {sleepy[-1]['jobs_per_s'] / base_sleep:.1f}× at 8. Workers spend most of their time in the handler, so more workers means proportionally more throughput.",
+        f"- **Empty jobs scale sub-linearly** ({noop[-1]['jobs_per_s'] / base_noop:.1f}× at 8 workers): with no handler work, each job is pure coordination (two Postgres writes), so the shared Postgres becomes the bottleneck. Here Postgres, Redis, the API and 8 workers all compete for the same 8 CPUs; on separate hosts the ceiling moves up. Batching claims would be the next optimisation if empty-job throughput mattered.",
+        "- **Latency is low and flat:** median ≈ 6 ms from `POST /v1/jobs` until a worker starts the job (API transaction → outbox → LISTEN/NOTIFY relay → Redis → claim), and ≈ 18 ms end-to-end for a 10 ms job, at every worker count.",
+        "- **One outlier, reported as measured:** the 2-worker latency run had p99 127 ms (vs 22–41 ms for the others). It came from a single 15 s run and isn't monotonic with worker count, which points to transient noise on the shared Docker VM rather than a scaling effect; p50 was unaffected. Re-run to compare.",
+        f"- **Crash recovery is bounded by configuration,** not by load: median {statistics.median(det):.1f} s to detect, {statistics.median([r['complete_s'] for r in rec]):.1f} s until the job finished elsewhere.",
+        "",
         "## Reproduce",
         "```bash",
         "docker compose up -d --build",
         "worker/.venv/bin/python bench/run.py --workers 1,2,4,8 --jobs 2000",
+        "# re-render this file from the raw numbers in docs/benchmarks.json:",
+        "worker/.venv/bin/python bench/run.py --report-only",
         "```",
     ]
     out = REPO / "docs" / "benchmarks.md"
