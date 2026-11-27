@@ -9,12 +9,35 @@ from pydantic import BaseModel, Field
 
 _REPO_LUA = Path(__file__).resolve().parents[2] / "lua"
 
+DEFAULT_WEIGHTS = {"high": 6, "default": 3, "low": 1}
+
+
+def parse_queues(spec: str) -> dict[str, int]:
+    """Parse "high:6,default:3,low:1" (weights optional: "high,default" uses known defaults).
+
+    Order is preserved; it is the tie-break order inside dequeue.lua.
+    """
+    out: dict[str, int] = {}
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        name, _, weight = part.partition(":")
+        name = name.strip()
+        out[name] = int(weight) if weight else DEFAULT_WEIGHTS.get(name, 1)
+        if out[name] < 0:
+            raise ValueError(f"queue weight must be >= 0: {part!r}")
+    if not out:
+        raise ValueError("at least one queue is required")
+    return out
+
 
 class Settings(BaseModel):
     database_url: str = "postgresql://taskflow:taskflow@localhost:55432/taskflow"
     redis_url: str = "redis://localhost:56379"
     lua_dir: Path = _REPO_LUA
-    queues: list[str] = Field(default_factory=lambda: ["high", "default", "low"])
+    # Queue name -> dequeue weight. Insertion order is preserved.
+    queues: dict[str, int] = Field(default_factory=lambda: dict(DEFAULT_WEIGHTS))
     idle_sleep_min_ms: int = 5
     idle_sleep_max_ms: int = 200
     log_level: str = "info"
@@ -34,7 +57,7 @@ class Settings(BaseModel):
         if v := env.get("LUA_DIR"):
             data["lua_dir"] = Path(v)
         if v := env.get("WORKER_QUEUES"):
-            data["queues"] = [q.strip() for q in v.split(",") if q.strip()]
+            data["queues"] = parse_queues(v)
         if v := env.get("LOG_LEVEL"):
             data["log_level"] = v
         for key, field in (

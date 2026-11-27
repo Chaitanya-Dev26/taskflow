@@ -81,7 +81,7 @@ def worker(db: psycopg.Connection[Any], r: redis.Redis, registry: Registry) -> I
     )
     store = Store(TEST_DB_URL)
     w = Worker(settings, registry, store=store, redis_client=r, worker_id="test-worker-1")
-    store.register_worker(w.id, "testhost", 1, settings.queues)
+    store.register_worker(w.id, "testhost", 1, list(settings.queues))
     yield w
     store.close()
 

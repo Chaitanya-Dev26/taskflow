@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import secrets
 import signal
 import socket
@@ -57,7 +58,9 @@ class Worker:
         self.redis: redis.Redis = redis_client or redis.Redis.from_url(
             settings.redis_url, decode_responses=True
         )
-        self.queues = settings.queues
+        self.queues = list(settings.queues)
+        self.weights = [settings.queues[q] for q in self.queues]
+        self.rng = random.Random()
         self.processing_key = f"tf:processing:{self.id}"
         self._dequeue = self.redis.register_script((settings.lua_dir / "dequeue.lua").read_text())
         self._stop = threading.Event()
@@ -86,7 +89,7 @@ class Worker:
             self.settings.alive_ttl_s,
         )
         heartbeat.start()
-        self.log.info("worker started", queues=self.queues, tasks=self.registry.names())
+        self.log.info("worker started", queues=self.settings.queues, tasks=self.registry.names())
         idle_ms = self.settings.idle_sleep_min_ms
         clean_exit = False
         try:
@@ -115,7 +118,7 @@ class Worker:
 
     def dequeue(self) -> str | None:
         keys = [self.processing_key, "tf:paused", *[f"tf:q:{q}" for q in self.queues]]
-        res = self._dequeue(keys=keys, args=self.queues)
+        res = self._dequeue(keys=keys, args=[self.rng.random(), *self.queues, *self.weights])
         if not res:
             return None
         return str(res[1])
@@ -149,7 +152,12 @@ class Worker:
     def process(self, job_id: str) -> None:
         job = self.store.claim(job_id, self.id, self.defaults_for)
         if job is None:
-            self.log.debug("skipped id (duplicate, cancelled or finished)", job_id=job_id)
+            if self.store.requeue_if_early(job_id):
+                # Promoted before its run_at by Postgres' clock (e.g. clock skew between
+                # hosts). Put it back on the delayed queue instead of dropping it.
+                self.log.info("job not due yet; re-delayed", job_id=job_id)
+            else:
+                self.log.debug("skipped id (duplicate, cancelled or finished)", job_id=job_id)
             return
         log = self.log.bind(job_id=job_id, type=job["type"], attempt=job["attempts"])
         ctx = JobContext(

@@ -2,6 +2,8 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/api/app.js";
 import type { JobDetail, JobRow, JobsRepo, NewJob } from "../../src/db/jobs.js";
+import type { QueuesRepo } from "../../src/db/queues.js";
+import type { SchedulesRepo } from "../../src/db/schedules.js";
 import { createLogger } from "../../src/lib/logger.js";
 
 const KEY = "test-key-123";
@@ -30,6 +32,7 @@ function fakeRepo(): JobsRepo & { created: NewJob[] } {
         created_at: new Date(),
         started_at: null,
         finished_at: null,
+        schedule_id: null,
       };
       rows.set(row.id, row);
       return row;
@@ -54,7 +57,14 @@ function fakeRepo(): JobsRepo & { created: NewJob[] } {
 }
 
 function app(repo = fakeRepo()) {
-  return { repo, http: request(createApp({ jobs: repo, apiKey: KEY, logger: createLogger("test", "silent") })) };
+  const app = createApp({
+    jobs: repo,
+    schedules: {} as SchedulesRepo,
+    queues: {} as QueuesRepo,
+    apiKey: KEY,
+    logger: createLogger("test", "silent"),
+  });
+  return { repo, http: request(app) };
 }
 
 describe("auth", () => {
@@ -81,7 +91,8 @@ describe("POST /v1/jobs", () => {
     const res = await http.post("/v1/jobs").set("x-api-key", KEY).send({ type: "send_email", payload: { to: "a@b.c" } });
     expect(res.status).toBe(202);
     expect(res.headers.location).toBe(`/v1/jobs/${res.body.job.id}`);
-    expect(repo.created[0]).toEqual({ type: "send_email", queue: "default", payload: { to: "a@b.c" }, maxAttempts: undefined, timeoutS: undefined });
+    expect(repo.created[0]).toMatchObject({ type: "send_email", queue: "default", payload: { to: "a@b.c" } });
+    expect(repo.created[0]!.maxAttempts).toBeUndefined();
   });
 
   it("passes explicit queue / max_attempts / timeout through", async () => {
@@ -98,6 +109,9 @@ describe("POST /v1/jobs", () => {
     [{ type: "x", max_attempts: 26 }, "max_attempts"],
     [{ type: "x", timeout_s: 3601 }, "timeout_s"],
     [{ type: "x", payload: [1, 2] }, "payload"],
+    [{ type: "x", delay_ms: -1 }, "delay_ms"],
+    [{ type: "x", run_at: "tomorrow" }, "run_at"],
+    [{ type: "x", delay_ms: 10, run_at: "2030-01-01T00:00:00Z" }, "run_at"],
   ])("rejects invalid body %j", async (body, field) => {
     const res = await app().http.post("/v1/jobs").set("x-api-key", KEY).send(body);
     expect(res.status).toBe(400);

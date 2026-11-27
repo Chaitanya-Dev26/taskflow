@@ -9,13 +9,24 @@ const JOB_TYPE = z
 
 export const JOB_STATES = ["scheduled", "queued", "running", "retrying", "succeeded", "dead", "cancelled"] as const;
 
-export const CreateJobBody = z.object({
-  type: JOB_TYPE,
-  payload: z.record(z.string(), z.unknown()).default({}),
-  queue: z.enum(QUEUES).default("default"),
-  max_attempts: z.number().int().min(1).max(25).optional(),
-  timeout_s: z.number().int().min(1).max(3600).optional(),
-});
+const MAX_DELAY_MS = 365 * 24 * 3600 * 1000;
+
+export const CreateJobBody = z
+  .object({
+    type: JOB_TYPE,
+    payload: z.record(z.string(), z.unknown()).default({}),
+    queue: z.enum(QUEUES).default("default"),
+    max_attempts: z.number().int().min(1).max(25).optional(),
+    timeout_s: z.number().int().min(1).max(3600).optional(),
+    /** Run after this many milliseconds. */
+    delay_ms: z.number().int().min(0).max(MAX_DELAY_MS).optional(),
+    /** Run at (or after) this ISO-8601 timestamp, e.g. 2026-12-01T09:00:00Z. */
+    run_at: z.iso.datetime({ offset: true }).optional(),
+  })
+  .refine((b) => !(b.delay_ms !== undefined && b.run_at !== undefined), {
+    message: "Use either delay_ms or run_at, not both",
+    path: ["run_at"],
+  });
 export type CreateJobBody = z.infer<typeof CreateJobBody>;
 
 export const JobIdParams = z.object({ id: z.uuid() });
@@ -38,3 +49,42 @@ export const ReplayBody = z.object({
   limit: z.number().int().min(1).max(1000).default(100),
   extra_attempts: z.number().int().min(1).max(25).default(1),
 });
+
+const SCHEDULE_NAME = z.string().min(1).max(100);
+const CRON = z.string().min(9).max(120);
+const TIMEZONE = z.string().min(1).max(64);
+
+export const CreateScheduleBody = z.object({
+  name: SCHEDULE_NAME,
+  cron_expr: CRON,
+  timezone: TIMEZONE.default("UTC"),
+  job_type: JOB_TYPE,
+  payload: z.record(z.string(), z.unknown()).default({}),
+  queue: z.enum(QUEUES).default("default"),
+  max_attempts: z.number().int().min(1).max(25).nullish(),
+  timeout_s: z.number().int().min(1).max(3600).nullish(),
+  enabled: z.boolean().default(true),
+});
+
+export const PatchScheduleBody = z
+  .object({
+    name: SCHEDULE_NAME,
+    cron_expr: CRON,
+    timezone: TIMEZONE,
+    job_type: JOB_TYPE,
+    payload: z.record(z.string(), z.unknown()),
+    queue: z.enum(QUEUES),
+    max_attempts: z.number().int().min(1).max(25).nullable(),
+    timeout_s: z.number().int().min(1).max(3600).nullable(),
+    enabled: z.boolean(),
+  })
+  .partial()
+  .refine((b) => Object.keys(b).length > 0, { message: "Provide at least one field to update" });
+
+export const PreviewQuery = z.object({
+  cron: CRON,
+  tz: TIMEZONE.default("UTC"),
+  count: z.coerce.number().int().min(1).max(20).default(5),
+});
+
+export const QueueParams = z.object({ name: z.enum(QUEUES) });

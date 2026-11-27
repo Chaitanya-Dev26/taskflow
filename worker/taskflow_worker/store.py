@@ -86,6 +86,25 @@ class Store:
             )
             return row
 
+    def requeue_if_early(self, job_id: str) -> bool:
+        """If the job is claimable but not due yet, re-add it to the delayed queue (outbox)."""
+        with self.conn.transaction():
+            row = self.conn.execute(
+                """SELECT queue, run_at FROM jobs
+                    WHERE id = %s AND state IN ('queued', 'retrying', 'scheduled')
+                      AND run_at > now()
+                    FOR UPDATE""",
+                (job_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            self.conn.execute(
+                """INSERT INTO outbox (job_id, queue, target, run_at)
+                   VALUES (%s, %s, 'delayed', %s)""",
+                (job_id, row["queue"], row["run_at"]),
+            )
+            return True
+
     def complete(self, job: JobRow, worker_id: str, result: Any, duration_ms: int) -> bool:
         """Mark success. Fenced on attempt number so a stale worker can't overwrite a newer run.
 

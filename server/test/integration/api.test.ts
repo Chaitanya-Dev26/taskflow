@@ -3,6 +3,8 @@ import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/api/app.js";
 import { createJobsRepo } from "../../src/db/jobs.js";
+import { createQueuesRepo } from "../../src/db/queues.js";
+import { createSchedulesRepo } from "../../src/db/schedules.js";
 import { createPool } from "../../src/db/pool.js";
 import { createLogger } from "../../src/lib/logger.js";
 import { TEST_DB_URL, TEST_REDIS_URL, insertJob, resetState, setupTestDb } from "./helpers.js";
@@ -16,7 +18,15 @@ beforeAll(async () => {
   await setupTestDb();
   db = createPool(TEST_DB_URL, 5);
   redis = new Redis(TEST_REDIS_URL);
-  http = request(createApp({ jobs: createJobsRepo(db), apiKey: KEY, logger: createLogger("test", "silent") }));
+  http = request(
+    createApp({
+      jobs: createJobsRepo(db),
+      schedules: createSchedulesRepo(db),
+      queues: createQueuesRepo(db, redis),
+      apiKey: KEY,
+      logger: createLogger("test", "silent"),
+    }),
+  );
 });
 afterAll(async () => {
   await db.end();
@@ -24,8 +34,10 @@ afterAll(async () => {
 });
 beforeEach(async () => resetState(db, redis));
 
-const get = (path: string) => http.get(path).set("x-api-key", KEY);
+export const get = (path: string) => http.get(path).set("x-api-key", KEY);
 const post = (path: string, body: object = {}) => http.post(path).set("x-api-key", KEY).send(body);
+const patch = (path: string, body: object) => http.patch(path).set("x-api-key", KEY).send(body);
+const del = (path: string) => http.delete(path).set("x-api-key", KEY);
 
 describe("GET /v1/jobs", () => {
   it("paginates newest-first with a stable cursor and no duplicates or gaps", async () => {
@@ -92,5 +104,92 @@ describe("GET /v1/workers", () => {
     expect(res.status).toBe(200);
     expect(res.body.workers[0]).toMatchObject({ id: "w1", status: "active", jobs_processed: "0" });
     expect(res.body.workers[0].heartbeat_age_s).toBeLessThan(5);
+  });
+});
+
+describe("delayed jobs", () => {
+  it("delay_ms creates a scheduled job whose outbox row targets the delayed set", async () => {
+    const res = await post("/v1/jobs", { type: "noop", delay_ms: 60_000 });
+    expect(res.body.job.state).toBe("scheduled");
+    const runAt = new Date(res.body.job.run_at).getTime();
+    expect(runAt - Date.now()).toBeGreaterThan(55_000);
+    const { rows } = await db.query(`SELECT target FROM outbox WHERE job_id = $1`, [res.body.job.id]);
+    expect(rows).toEqual([{ target: "delayed" }]);
+  });
+
+  it("run_at in the past just queues the job", async () => {
+    const res = await post("/v1/jobs", { type: "noop", run_at: "2020-01-01T00:00:00Z" });
+    expect(res.body.job.state).toBe("queued");
+  });
+});
+
+describe("schedules API", () => {
+  const body = { name: "nightly-report", cron_expr: "0 2 * * *", timezone: "Asia/Kolkata", job_type: "generate_report" };
+
+  it("creates, reads, updates, triggers and deletes a schedule", async () => {
+    const created = await post("/v1/schedules", body);
+    expect(created.status).toBe(201);
+    const s = created.body.schedule;
+    // 02:00 IST is 20:30 UTC
+    expect(new Date(s.next_run_at).getUTCHours()).toBe(20);
+    expect(new Date(s.next_run_at).getUTCMinutes()).toBe(30);
+
+    expect((await get(`/v1/schedules/${s.id}`)).body.schedule.name).toBe("nightly-report");
+    expect((await get("/v1/schedules")).body.schedules).toHaveLength(1);
+
+    const disabled = await patch(`/v1/schedules/${s.id}`, { enabled: false });
+    expect(disabled.body.schedule).toMatchObject({ enabled: false, next_run_at: null });
+    const reEnabled = await patch(`/v1/schedules/${s.id}`, { enabled: true, cron_expr: "*/5 * * * *" });
+    expect(reEnabled.body.schedule.next_run_at).not.toBeNull();
+
+    const trig = await post(`/v1/schedules/${s.id}/trigger`);
+    expect(trig.status).toBe(202);
+    expect(trig.body.job).toMatchObject({ type: "generate_report", schedule_id: s.id, state: "queued" });
+
+    expect((await del(`/v1/schedules/${s.id}`)).status).toBe(204);
+    expect((await get(`/v1/schedules/${s.id}`)).status).toBe(404);
+    // The job created by the trigger survives, detached from the deleted schedule.
+    const job = await get(`/v1/jobs/${trig.body.job.id}`);
+    expect(job.body.job.schedule_id).toBeNull();
+  });
+
+  it("rejects invalid cron (400), unknown timezone (400) and duplicate names (409)", async () => {
+    expect((await post("/v1/schedules", { ...body, cron_expr: "61 * * * *" })).body.error.code).toBe("invalid_cron");
+    expect((await post("/v1/schedules", { ...body, timezone: "Mars/Olympus" })).status).toBe(400);
+    await post("/v1/schedules", body);
+    expect((await post("/v1/schedules", body)).status).toBe(409);
+  });
+
+  it("previews upcoming fire times", async () => {
+    const res = await get(`/v1/schedules/preview?cron=${encodeURIComponent("0 9 * * 1-5")}&tz=UTC&count=3`);
+    expect(res.status).toBe(200);
+    expect(res.body.next).toHaveLength(3);
+    for (const t of res.body.next) {
+      const d = new Date(t);
+      expect(d.getUTCHours()).toBe(9);
+      expect([1, 2, 3, 4, 5]).toContain(d.getUTCDay());
+    }
+  });
+});
+
+describe("queues API", () => {
+  it("reports per-queue stats", async () => {
+    await insertJob(db, { queue: "high", state: "queued", run_at: new Date(Date.now() - 5000) });
+    await insertJob(db, { queue: "high", state: "dead" });
+    await redis.lpush("tf:q:high", "x");
+    const res = await get("/v1/queues");
+    const high = res.body.queues.find((q: { name: string }) => q.name === "high");
+    expect(high).toMatchObject({ paused: false, ready_depth: 1, counts: { queued: 1, dead: 1 } });
+    expect(high.oldest_waiting_s).toBeGreaterThan(4);
+  });
+
+  it("pause/resume writes Postgres (source of truth) and Redis", async () => {
+    expect((await post("/v1/queues/low/pause")).body).toEqual({ queue: "low", paused: true });
+    expect(await redis.sismember("tf:paused", "low")).toBe(1);
+    const { rows } = await db.query(`SELECT paused FROM queues WHERE name = 'low'`);
+    expect(rows[0].paused).toBe(true);
+    await post("/v1/queues/low/resume");
+    expect(await redis.sismember("tf:paused", "low")).toBe(0);
+    expect((await post("/v1/queues/nope/pause")).status).toBe(400);
   });
 });

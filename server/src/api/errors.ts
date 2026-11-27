@@ -1,5 +1,7 @@
 import type { ErrorRequestHandler } from "express";
 import { ZodError } from "zod";
+import { ScheduleConflictError } from "../db/schedules.js";
+import { CronError } from "../lib/cron.js";
 import type { Logger } from "../lib/logger.js";
 
 export class HttpError extends Error {
@@ -23,6 +25,14 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
           details: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
         },
       });
+      return;
+    }
+    if (err instanceof CronError) {
+      res.status(400).json({ error: { code: "invalid_cron", message: err.message } });
+      return;
+    }
+    if (err instanceof ScheduleConflictError) {
+      res.status(409).json({ error: { code: "conflict", message: err.message } });
       return;
     }
     if (err instanceof HttpError) {

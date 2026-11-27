@@ -13,6 +13,8 @@ const EnvSchema = z.object({
   RELAY_BATCH_SIZE: z.coerce.number().int().positive().default(500),
   PROMOTER_INTERVAL_MS: z.coerce.number().int().positive().default(200),
   REAPER_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
+  SCHEDULER_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
+  LEADER_RETRY_MS: z.coerce.number().int().positive().default(2000),
 });
 
 export type Config = z.infer<typeof EnvSchema>;

@@ -6,7 +6,7 @@ Status legend: ⏳ in progress · ✅ completed · ⬜ not started
 |---|---|---|
 | 1 | Walking skeleton | ✅ |
 | 2 | Reliability (retries, DLQ, timeouts, heartbeats, reaper, graceful shutdown) | ✅ |
-| 3 | Scheduling (delays, weighted priorities, pause, cron, leader election) | ⬜ |
+| 3 | Scheduling (delays, weighted priorities, pause, cron, leader election) | ✅ |
 | 4 | Hardening (idempotency, cancel, Redis-wipe rebuild, PG sweep) | ⬜ |
 | 5 | Next.js dashboard, SDKs, HTTP target mode, example shop, callbacks | ⬜ |
 | 6 | Metrics, Grafana, structured logs | ⬜ |
@@ -84,3 +84,34 @@ ISSUE-001, ISSUE-002, ISSUE-003 (all ✅). See `ISSUES.md`.
 
 ### Issues
 ISSUE-004 ✅, ISSUE-005 🔴 (worker-row pruning, scheduled for Phase 4).
+
+---
+
+## Phase 3 — Scheduling ✅
+**Completed:** 2026-11-27
+
+### What was built
+- **Delayed jobs:** `POST /v1/jobs` accepts `delay_ms` or `run_at` (ISO-8601, mutually exclusive). `run_at` is computed with **Postgres' clock**. A future job is `scheduled`, and its outbox row targets `tf:delayed`. `insertJobWithOutbox()` is shared by the API, `trigger` and the cron scheduler.
+- **Weighted priorities:** `dequeue.lua` picks among non-empty, non-paused queues with probability ∝ weight (default `high:6, default:3, low:1`). Empty queues don't use up their share. The randomness is passed in from the caller so the script stays deterministic. Workers are configured with `WORKER_QUEUES=high:6,default:3,low:1` or `--queues`.
+- **Clock-skew safety:** if a job reaches a worker before Postgres considers it due, the worker re-delays it through the outbox (`requeue_if_early`) instead of dropping it.
+- **Pause/resume:** `POST /v1/queues/:name/pause|resume`. The `queues` table in Postgres is the source of truth, with write-through to `tf:paused`; the coordinator re-syncs every 5 s, so pauses survive a Redis wipe. `GET /v1/queues` returns, per queue: paused, Redis ready depth, counts by state, and the age of the oldest due-but-waiting job.
+- **Cron schedules:** a `schedules` table and the API:
+  - `GET/POST /v1/schedules`, `GET/PATCH/DELETE /v1/schedules/:id`
+  - `POST /:id/trigger`
+  - `GET /v1/schedules/preview?cron=&tz=&count=`
+
+  Supports IANA timezones and 5- or 6-field cron (`cron-parser`). Validation errors: 400 `invalid_cron`/bad timezone, 409 for a duplicate name. Jobs link to their schedule through `jobs.schedule_id` (`ON DELETE SET NULL`).
+- **Scheduler loop (every 1 s):** `FOR UPDATE SKIP LOCKED` plus `idempotency_key = sched:<id>:<fire time>` (UNIQUE), so **no double fires**, even with concurrent schedulers or a crash between insert and advance. **Misfire policy:** after an outage, it fires once and then jumps to the next future time (no burst).
+- **Leader election:** a session-level `pg_try_advisory_lock`. The leader runs relay, promoter, reaper, scheduler and queue-sync; standbys poll every 2 s. If the lock connection errors or fails its 5 s health check, the leader exits (crash-only) and comes back as a standby. Correctness doesn't depend on the lock; every loop is already safe to run concurrently. Compose now runs **2 coordinators** (`replicas: 2`).
+
+### Verification
+| Check | Result |
+|---|---|
+| `tsc --noEmit` · `ruff` · `mypy --strict` | ✅ clean |
+| `vitest` | ✅ **51/51**. New: scheduler (fires once and links the job; not-due/disabled ignored; misfire → single fire after 3 h of missed fires; **5 concurrent schedulers + a forced re-fire → exactly 1 job**); leader election (one leader, failover on release, `pg_terminate_backend` triggers `onLost`); paused-set resync; delayed jobs via the API; schedules CRUD (IST→UTC fire-time check), invalid cron/tz, 409, preview; queue stats; pause/resume writes PG and Redis |
+| `pytest` | ✅ **29/29**. New: **weighted dequeue 6:3:1 over 1000 picks (low keeps ~10%)**, empty queues don't consume share, early-promoted job re-delayed rather than dropped, `parse_queues` |
+| `scripts/e2e_scheduling.sh` (new, re-runnable) | ✅ delayed 3 s job started after 3.05–3.31 s; a paused queue held a job for 2 s and resume released it; a 2 s cron fired 4 times in ~7 s; **stopping the leader → the standby held the lock in 1–2.25 s** and ran a delayed job |
+| `scripts/smoke.py --jobs 300 --flaky 30` after failover | ✅ 330/330 terminal; 29 flaky jobs succeeded after retries and 1 exhausted 5 attempts → dead (expected ≈3% at 50% failure) |
+
+### Issues
+ISSUE-006 ✅ (Docker engine stopped; you restarted it), ISSUE-007 ✅ (the failover test now really exercises the standby).

@@ -63,6 +63,9 @@ services:
     image: taskflow-server:dev
     command: ["node", "dist/coordinator/main.js"]
     restart: unless-stopped
+    # One leader + one hot standby (Postgres advisory lock decides who leads).
+    deploy:
+      replicas: 2
     environment: *server-env
     depends_on:
       migrate: { condition: service_completed_successfully }

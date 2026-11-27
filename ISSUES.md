@@ -10,6 +10,8 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-003 | 1 | Worker lint/type findings (import order, line length, redundant cast) | ✅ resolved |
 | ISSUE-004 | 2 | Lint `SIM105` on a test that deliberately mimics a sloppy handler | ✅ resolved |
 | ISSUE-005 | 2 | `workers` table keeps rows for stopped/dead workers forever | 🔴 open (fix planned in Phase 4) |
+| ISSUE-006 | 3 | Docker engine shut down mid-phase (`Docker Desktop is unable to start`) | ✅ resolved |
+| ISSUE-007 | 3 | First failover test passed without actually testing the standby | ✅ resolved |
 
 ---
 
@@ -46,3 +48,19 @@ Status: 🔴 open · ✅ resolved
 - **Symptom:** after restarts, `GET /v1/workers` lists many `stopped`/`dead` rows. Every process start creates a new worker id (`hostname-pid-random`).
 - **Root cause:** nothing ever removes old worker rows.
 - **Planned fix (Phase 4):** the coordinator prunes `stopped`/`dead` workers whose last heartbeat is older than a retention window (default 24 h). Job history keeps the `worker_id` string, so no data is lost.
+
+## ISSUE-006 — Docker engine stopped during Phase 3 end-to-end testing ✅
+- **Phase:** 3
+- **Symptom:** `docker compose up -d --build` hung for 10 min; then `docker compose ps` → `Error response from daemon: Docker Desktop is unable to start`.
+- **Investigation:** `~/Library/Containers/com.docker.docker/Data/log/host/com.docker.backend.log` shows `engine linux/virtualization-framework shutdown requested` at 2026-11-27 14:57:49 (local), then a graceful stop of all containers and `backend state changed to stopped`. This was an explicit shutdown request (Docker Desktop UI/tray or the OS), not a TaskFlow crash. The Docker Desktop app processes are still running, but the engine is stopped.
+- **Impact:** blocks only the Phase 3 end-to-end checks (two coordinators, failover, live cron). Phase 3 code and its unit/integration tests (51 Node + 29 Python) had already passed against the stack before the stop.
+- **Next step:** asked the user whether to restart the Docker engine (in case they stopped it on purpose).
+- **Resolution:** the user restarted Docker Desktop. The engine was up within 2 s. The first `docker compose up` attempt was wrapped in GNU `timeout`, which doesn't exist on macOS (`exit=127`), so it never ran. The restarted api/worker/coordinator containers crash-looped until Postgres/Redis came up, which is the intended crash-only behaviour. Re-ran `docker compose up -d --build` without the wrapper → all 7 containers up, one leader plus one standby.
+- **Verified:** `scripts/e2e_scheduling.sh` passes and `scripts/smoke.py` passes (see Phase 3).
+
+## ISSUE-007 — first failover test didn't exercise the standby ✅
+- **Phase:** 3
+- **Symptom:** the first version of the e2e failover check (`docker kill -s KILL <leader>`) passed, but the logs showed the **same** container re-acquiring leadership. `restart: unless-stopped` restarted it in about 1 s, which beat the standby's 2 s lock poll. The test proved recovery, not standby takeover.
+- **Root cause:** the test design. It also found the leader by grepping logs, which is ambiguous after restarts.
+- **Fix:** the test now (a) finds the leader by asking Postgres who holds the advisory lock (`pg_locks` ⨝ `pg_stat_activity` → client IP → container), (b) `docker stop`s the leader so it stays down, (c) waits until a *different* IP holds the lock, (d) checks that the new leader promotes and runs a delayed job, then (e) restarts the old leader, which rejoins as standby.
+- **Verified:** standby takeover in 1–2.25 s across runs (bounded by `LEADER_RETRY_MS=2000`).

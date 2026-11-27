@@ -67,17 +67,28 @@ def test_duplicate_ids_in_redis_run_the_job_only_once(
     assert job(db, jid)[:2] == ("succeeded", 1)
 
 
-def test_higher_priority_queue_is_served_first(
-    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+def test_weighted_priority_serves_queues_roughly_6_3_1_and_never_starves_low(
+    worker: Worker, r: redis.Redis
 ) -> None:
-    order: list[str] = []
-    add(registry, "rec", lambda ctx, p: order.append(ctx.queue))
-    r.lpush("tf:q:low", insert_job(db, "rec", "low"))
-    r.lpush("tf:q:high", insert_job(db, "rec", "high"))
-    r.lpush("tf:q:default", insert_job(db, "rec", "default"))
-    while worker.run_once():
-        pass
-    assert order == ["high", "default", "low"]
+    # Ids don't need DB rows: we only exercise dequeue.lua here.
+    for q in ("high", "default", "low"):
+        r.lpush(f"tf:q:{q}", *[f"{q}-{i}" for i in range(1000)])
+    worker.rng.seed(1234)
+    picks = {"high": 0, "default": 0, "low": 0}
+    for _ in range(1000):
+        job_id = worker.dequeue()
+        assert job_id is not None
+        picks[job_id.split("-")[0]] += 1
+    assert 540 <= picks["high"] <= 660
+    assert 240 <= picks["default"] <= 360
+    assert 60 <= picks["low"] <= 140, "low must keep ~10% even while high is busy"
+
+
+def test_empty_queues_do_not_consume_their_share(worker: Worker, r: redis.Redis) -> None:
+    r.lpush("tf:q:low", "only-low-1", "only-low-2")
+    assert worker.dequeue() == "only-low-1"
+    assert worker.dequeue() == "only-low-2"
+    assert worker.dequeue() is None
 
 
 def test_paused_queue_is_skipped(

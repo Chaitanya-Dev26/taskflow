@@ -7,7 +7,7 @@ import importlib
 import os
 import sys
 
-from .config import Settings
+from .config import Settings, parse_queues
 from .logging import configure_logging, get_logger
 from .registry import registry
 from .runtime import Worker
@@ -23,13 +23,13 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--queues",
-        help="Comma-separated queues in priority order (default: high,default,low)",
+        help='Queues and weights, e.g. "high:6,default:3,low:1" (the default)',
     )
     args = parser.parse_args(argv)
 
     settings = Settings.from_env()
     if args.queues:
-        settings.queues = [q.strip() for q in args.queues.split(",") if q.strip()]
+        settings.queues = parse_queues(args.queues)
     configure_logging(settings.log_level)
 
     # Like celery/rq: make the current directory importable so `--tasks myapp.tasks` works.

@@ -1,3 +1,4 @@
+import { JOB_COLUMNS, insertJobWithOutbox, type InsertJob } from "./insertJob.js";
 import type { Db } from "./pool.js";
 import { withTx } from "./pool.js";
 
@@ -21,6 +22,7 @@ export interface JobRow {
   created_at: Date;
   started_at: Date | null;
   finished_at: Date | null;
+  schedule_id: string | null;
 }
 
 export interface AttemptRow {
@@ -41,13 +43,7 @@ export interface LogRow {
   ts: Date;
 }
 
-export interface NewJob {
-  type: string;
-  queue: string;
-  payload: Record<string, unknown>;
-  maxAttempts?: number;
-  timeoutS?: number;
-}
+export type NewJob = InsertJob;
 
 export interface JobFilter {
   state?: JobState;
@@ -98,27 +94,13 @@ function decodeCursor(cursor: string): [string, string] | null {
   return m ? [m[1]!, m[2]!] : null;
 }
 
-const JOB_COLUMNS = `id, type, queue, payload, state, attempts, max_attempts, timeout_s, run_at,
-  idempotency_key, worker_id, last_error, result, created_at, started_at, finished_at`;
-
 export function createJobsRepo(db: Db): JobsRepo {
   return {
     async create(job) {
       // Job row + outbox row in ONE transaction: either both exist or neither does.
-      return withTx(db, async (tx) => {
-        const { rows } = await tx.query<JobRow>(
-          `INSERT INTO jobs (type, queue, payload, state, max_attempts, timeout_s)
-           VALUES ($1, $2, $3, 'queued', $4, $5)
-           RETURNING ${JOB_COLUMNS}`,
-          [job.type, job.queue, JSON.stringify(job.payload), job.maxAttempts ?? null, job.timeoutS ?? null],
-        );
-        const row = rows[0]!;
-        await tx.query(
-          `INSERT INTO outbox (job_id, queue, target, run_at) VALUES ($1, $2, 'ready', $3)`,
-          [row.id, row.queue, row.run_at],
-        );
-        return row;
-      });
+      const row = await withTx(db, (tx) => insertJobWithOutbox(tx, job));
+      if (!row) throw new Error("job insert unexpectedly skipped (idempotency conflict)");
+      return row;
     },
 
     async get(id) {

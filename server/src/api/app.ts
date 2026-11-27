@@ -1,15 +1,21 @@
 import express from "express";
 import { pinoHttp } from "pino-http";
 import type { JobsRepo } from "../db/jobs.js";
+import type { QueuesRepo } from "../db/queues.js";
+import type { SchedulesRepo } from "../db/schedules.js";
 import type { Logger } from "../lib/logger.js";
 import { apiKeyAuth } from "./auth.js";
 import { errorHandler } from "./errors.js";
 import { deadLetterRouter } from "./routes/deadLetter.js";
 import { jobsRouter } from "./routes/jobs.js";
+import { queuesRouter } from "./routes/queues.js";
+import { schedulesRouter } from "./routes/schedules.js";
 import { workersRouter } from "./routes/workers.js";
 
 export interface AppDeps {
   jobs: JobsRepo;
+  schedules: SchedulesRepo;
+  queues: QueuesRepo;
   apiKey: string;
   logger: Logger;
   /** Readiness probe: resolves if dependencies (PG, Redis) are reachable. */
@@ -39,6 +45,8 @@ export function createApp(deps: AppDeps) {
   v1.use("/jobs", jobsRouter(deps.jobs));
   v1.use("/dead-letter", deadLetterRouter(deps.jobs));
   v1.use("/workers", workersRouter(deps.jobs));
+  v1.use("/schedules", schedulesRouter(deps.schedules));
+  v1.use("/queues", queuesRouter(deps.queues));
   app.use("/v1", v1);
 
   app.use((_req, res) => {

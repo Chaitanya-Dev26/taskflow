@@ -14,6 +14,8 @@ export function jobsRouter(jobs: JobsRepo): Router {
       payload: body.payload,
       maxAttempts: body.max_attempts,
       timeoutS: body.timeout_s,
+      delayMs: body.delay_ms,
+      runAt: body.run_at ? new Date(body.run_at) : undefined,
     });
     res.status(202).location(`/v1/jobs/${job.id}`).json({ job });
   });

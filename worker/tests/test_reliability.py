@@ -162,3 +162,33 @@ def test_infrastructure_error_crashes_worker_without_deregistering(
     # Still registered and the id is still in the processing list -> the reaper will recover it.
     assert r.sismember("tf:workers", worker.id)
     assert r.lrange(worker.processing_key, 0, -1) == [jid]
+
+
+def test_job_promoted_too_early_is_re_delayed_not_dropped(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+) -> None:
+    """Clock skew: the promoter's clock is ahead of Postgres'. The claim must not lose the job."""
+    calls: list[str] = []
+    add(registry, "later", lambda ctx, p: calls.append("ran"))
+    row = db.execute(
+        """INSERT INTO jobs (type, queue, state, run_at)
+           VALUES ('later', 'default', 'scheduled', now() + interval '1 hour') RETURNING id"""
+    ).fetchone()
+    assert row is not None
+    jid = str(row[0])
+    r.lpush("tf:q:default", jid)  # promoted early
+
+    worker.run_once()
+    assert calls == []
+    assert fetch(db, "SELECT state FROM jobs WHERE id = %s", jid) == [("scheduled",)]
+    assert fetch(db, "SELECT target FROM outbox WHERE job_id = %s", jid) == [("delayed",)]
+
+
+def test_parse_queues() -> None:
+    from taskflow_worker.config import parse_queues
+
+    assert parse_queues("high:6,default:3,low:1") == {"high": 6, "default": 3, "low": 1}
+    assert parse_queues("high, low") == {"high": 6, "low": 1}
+    assert parse_queues("custom") == {"custom": 1}
+    with pytest.raises(ValueError):
+        parse_queues("")
