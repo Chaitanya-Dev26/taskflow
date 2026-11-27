@@ -20,6 +20,15 @@ const EnvSchema = z.object({
   RECONCILE_INTERVAL_MS: z.coerce.number().int().positive().default(300_000),
   RECONCILE_AFTER_S: z.coerce.number().int().positive().default(600),
   WORKER_RETENTION_H: z.coerce.number().int().positive().default(24),
+  /** HMAC key for signing callbacks and ad-hoc target_url dispatches. */
+  TASKFLOW_SIGNING_SECRET: z.string().min(16).default("dev-signing-secret-change-me"),
+  /** Allow callbacks/targets on private networks (local dev, docker networks). */
+  ALLOW_PRIVATE_TARGETS: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  CALLBACK_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
+  CALLBACK_MAX_ATTEMPTS: z.coerce.number().int().positive().default(10),
 });
 
 export type Config = z.infer<typeof EnvSchema>;

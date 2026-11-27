@@ -8,7 +8,7 @@ Status legend: ⏳ in progress · ✅ completed · ⬜ not started
 | 2 | Reliability (retries, DLQ, timeouts, heartbeats, reaper, graceful shutdown) | ✅ |
 | 3 | Scheduling (delays, weighted priorities, pause, cron, leader election) | ✅ |
 | 4 | Hardening (idempotency, cancel, Redis-wipe rebuild, PG sweep) | ✅ |
-| 5 | Next.js dashboard, SDKs, HTTP target mode, example shop, callbacks | ⬜ |
+| 5 | Next.js dashboard, SDKs, HTTP target mode, example shop, callbacks | ⏳ |
 | 6 | Metrics, Grafana, structured logs | ⬜ |
 | 7 | Chaos suite, benchmarks, CI | ⬜ |
 | 8 | Docs, ADRs, incident write-up, deploy, video | ⬜ |
@@ -146,3 +146,39 @@ ISSUE-006 ✅ (Docker engine stopped; you restarted it), ISSUE-007 ✅ (the fail
 
 ### Issues
 ISSUE-005 ✅ (fixed in this phase), ISSUE-008 ✅, ISSUE-009 ✅, ISSUE-010 ✅.
+
+---
+
+## Phase 5 — Integrations, SDKs, dashboard, example app ⏳
+Started: 2026-11-27. Split into sub-phases, each committed separately:
+
+| Sub-phase | Scope | Status |
+|---|---|---|
+| 5a | HTTP target mode, signed callbacks, `/v1/stats`, `contracts/` | ✅ |
+| 5b | SDKs: `@taskflow/client` (TS) and `taskflow-client` (Python) | ⬜ |
+| 5c | Next.js dashboard | ⬜ |
+| 5d | `examples/shop` integration demo | ⬜ |
+
+### 5a — HTTP target mode, callbacks, stats ✅ (2026-11-27)
+**Built**
+- **HTTP target mode (any language, serverless-friendly):**
+  - `PUT /v1/targets/:job_type` registers an endpoint in the customer's app. A per-target signing secret (`tfsec_…`) is shown only on create or `rotate-secret`. Also `GET`/`DELETE`.
+  - Or submit a job with `target_url` (signed with the global `TASKFLOW_SIGNING_SECRET`).
+  - The worker POSTs `{job_id, type, queue, attempt, max_attempts, payload}`. **2xx** → success (the JSON body becomes the result). **429/5xx/timeout/connection error** → retry with backoff. **Other 4xx** → permanent failure. Redirects are not followed.
+- **Signatures:** `X-TaskFlow-Signature: t=<unix>,v1=<HMAC-SHA256(secret, "t.body")>` with a 5-minute replay window. The Node and Python implementations are checked against the same fixed test vector.
+- **SSRF guard (Node and Python):** blocks loopback/private/link-local (incl. `169.254.169.254`)/CGNAT/multicast/reserved/IPv4-mapped addresses unless `ALLOW_PRIVATE_TARGETS=true` (only on in local compose). The DNS-rebinding window is documented as a known limit.
+- **Result callbacks:** `callback_url` on a job. A **Postgres trigger** writes a `callbacks` outbox row in the same transaction as the move to `succeeded`/`dead`/`cancelled`, whichever component made it. The coordinator delivers signed callbacks with exponential backoff (2^n s, max 1 h, 10 attempts).
+- **`GET /v1/stats?window_min=`:** per-bucket attempt outcomes (succeeded/failed/timed_out/lost), p50/p95 run time, and totals by state. This feeds the dashboard.
+- **`contracts/job.schema.json`:** JSON Schema for Job, TargetDispatch and Callback.
+- **`scripts/demo_receiver.py`:** a stand-in "company app" that verifies signatures.
+
+**Verified**
+| Check | Result |
+|---|---|
+| `tsc` · `ruff` · `mypy` | ✅ clean |
+| vitest | ✅ **87/87**. New: cross-language signature vector, tamper/replay rejection, 12 SSRF address cases, callback trigger fires only on final states, signed delivery, 503 retry → give up, private URL refused, targets API (secret shown once, rotate, delete, bad scheme 400), job `target_url`/`callback_url`, stats buckets and percentiles |
+| pytest | ✅ **53/53**. New: signature vector, SSRF classification and URL checks, real local HTTP server: ad-hoc target success + signature, registered target uses its own secret, 503/429 retried, 422 → dead, unreachable → retried, private target blocked by default (no request sent) |
+| `scripts/e2e_integrations.sh` (new) | ✅ The dockerized workers called an app on the host: registered target ✓ · ad-hoc `target_url` ✓ · 422 → dead after 1 attempt ✓ · 500 → retried → dead after 2 ✓ · **5/5 target requests and 2/2 callbacks carried valid signatures**; callbacks `job.succeeded` + `job.dead` ✓ |
+| Regression `smoke.py --jobs 300` | ✅ |
+
+**Issues:** ISSUE-011 ✅, ISSUE-012 ✅ (a real bug in the callback retry path, caught by tests).

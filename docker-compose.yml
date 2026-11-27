@@ -4,6 +4,9 @@ x-server-env: &server-env
   DATABASE_URL: postgres://taskflow:taskflow@postgres:5432/taskflow
   REDIS_URL: redis://redis:6379
   TASKFLOW_API_KEY: ${TASKFLOW_API_KEY:-dev-secret-key}
+  TASKFLOW_SIGNING_SECRET: ${TASKFLOW_SIGNING_SECRET:-dev-signing-secret-change-me}
+  # Local dev only: lets targets/callbacks reach host.docker.internal and compose services.
+  ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-true}
   LOG_LEVEL: ${LOG_LEVEL:-info}
 
 services:
@@ -63,6 +66,7 @@ services:
     image: taskflow-server:dev
     command: ["node", "dist/coordinator/main.js"]
     restart: unless-stopped
+    extra_hosts: ["host.docker.internal:host-gateway"]
     # One leader + one hot standby (Postgres advisory lock decides who leads).
     deploy:
       replicas: 2
@@ -78,7 +82,10 @@ services:
     environment:
       DATABASE_URL: postgresql://taskflow:taskflow@postgres:5432/taskflow
       REDIS_URL: redis://redis:6379
+      TASKFLOW_SIGNING_SECRET: ${TASKFLOW_SIGNING_SECRET:-dev-signing-secret-change-me}
+      ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-true}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    extra_hosts: ["host.docker.internal:host-gateway"]
     stop_grace_period: 30s
     depends_on:
       migrate: { condition: service_completed_successfully }

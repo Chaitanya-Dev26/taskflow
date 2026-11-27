@@ -15,6 +15,8 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-008 | 4 | 3 relay tests failed after `jobs.create()` began returning `{ job, created }` | ✅ resolved |
 | ISSUE-009 | 4 | `e2e_hardening.sh` aborted silently in check 4 (`pipefail` + `[ ] && echo`) | ✅ resolved |
 | ISSUE-010 | 4 | Jobs recovered by the Postgres sweep were labelled "heartbeat expired" | ✅ resolved |
+| ISSUE-011 | 5a | HTTP-target test read headers case-sensitively (`KeyError: 'X-TaskFlow-Signature'`) | ✅ resolved |
+| ISSUE-012 | 5a | **Bug:** callback retry UPDATE failed: `inconsistent types deduced for parameter $2` | ✅ resolved |
 
 ---
 
@@ -89,3 +91,17 @@ Status: 🔴 open · ✅ resolved
 - **Symptom:** a job recovered by the Postgres sweep showed `worker … lost (heartbeat expired)`, the Redis reaper's wording, which would mislead someone debugging.
 - **Fix:** `Reaper.recoverJob()` takes a `reason`. The sweep records `no heartbeat in postgres for 60s`.
 - **Verified:** `maintenance.test.ts` asserts the new message.
+
+## ISSUE-011 — test read HTTP headers case-sensitively ✅
+- **Phase:** 5a
+- **Symptom:** `KeyError: 'X-TaskFlow-Signature'` in `test_http_targets.py` (2 tests), although the job succeeded.
+- **Root cause:** Python's `urllib` normalises header names on outgoing requests (`X-taskflow-signature`). Header names are case-insensitive in HTTP, so real receivers (Express, Next.js, `demo_receiver.py`) are unaffected; the test's dict lookup was the problem.
+- **Fix:** the test server lower-cases header names before recording them.
+- **Verified:** pytest 53/53; `e2e_integrations.sh` confirms that real receivers validate every signature.
+
+## ISSUE-012 — callback retry path threw a Postgres type error ✅ (real bug, caught by tests)
+- **Phase:** 5a
+- **Symptom:** `error: inconsistent types deduced for parameter $2` in `CallbackDispatcher.deliverDue()` whenever a callback delivery **failed**. The success path worked, so a demo would have looked fine. In production, every failed callback would have thrown, rolled back the whole batch, and been retried forever without backoff.
+- **Root cause:** `$2` was used both as `attempts = $2` (integer) and in `power(2, $2)` (double precision), so Postgres could not infer one type.
+- **Fix:** explicit casts `$2::int` and `$5::boolean`.
+- **Verified:** `callbacks.test.ts` (503 retried with backoff → failed after 3 attempts; unsafe URL → permanent failure) passes. vitest 87/87.

@@ -4,6 +4,7 @@ import { syncPausedToRedis } from "../db/queues.js";
 import { createLogger } from "../lib/logger.js";
 import { createRedis } from "../redis/client.js";
 import { LuaScript } from "../redis/scripts.js";
+import { CallbackDispatcher } from "./callbacks.js";
 import { LeaderElector } from "./leader.js";
 import { RedisRebuilder, StaleQueueReconciler, pruneWorkers } from "./maintenance.js";
 import { IntervalLoop } from "./loop.js";
@@ -25,6 +26,13 @@ const promoter = new Promoter(redis, LuaScript.load(config.LUA_DIR, "promote.lua
 const reaper = new Reaper(db, redis, logger);
 const scheduler = new Scheduler(db, logger);
 const rebuilder = new RedisRebuilder(db, redis, logger);
+const callbacks = new CallbackDispatcher(db, logger, {
+  signingSecret: config.TASKFLOW_SIGNING_SECRET,
+  allowPrivate: config.ALLOW_PRIVATE_TARGETS,
+  timeoutMs: 5000,
+  maxAttempts: config.CALLBACK_MAX_ATTEMPTS,
+  batchSize: 50,
+});
 const reconciler = new StaleQueueReconciler(db, logger, config.RECONCILE_AFTER_S);
 
 const loops = [
@@ -35,6 +43,7 @@ const loops = [
   new IntervalLoop("redis-epoch", config.EPOCH_CHECK_MS, () => rebuilder.ensureEpoch(), logger),
   new IntervalLoop("pg-sweep", config.REAPER_INTERVAL_MS, () => reaper.sweepStaleRunning(config.STALE_RUNNING_AFTER_S), logger),
   new IntervalLoop("reconciler", config.RECONCILE_INTERVAL_MS, () => reconciler.reconcile(), logger),
+  new IntervalLoop("callbacks", config.CALLBACK_INTERVAL_MS, () => callbacks.deliverDue(), logger),
   new IntervalLoop("worker-prune", 600_000, () => pruneWorkers(db, config.WORKER_RETENTION_H), logger),
 ];
 

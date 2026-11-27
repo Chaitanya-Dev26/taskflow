@@ -9,6 +9,10 @@ const JOB_TYPE = z
 
 export const JOB_STATES = ["scheduled", "queued", "running", "retrying", "succeeded", "dead", "cancelled"] as const;
 
+const HTTP_URL = z
+  .url({ protocol: /^https?$/ })
+  .max(2048);
+
 const MAX_DELAY_MS = 365 * 24 * 3600 * 1000;
 
 export const CreateJobBody = z
@@ -22,6 +26,10 @@ export const CreateJobBody = z
     delay_ms: z.number().int().min(0).max(MAX_DELAY_MS).optional(),
     /** Run at (or after) this ISO-8601 timestamp, e.g. 2026-12-01T09:00:00Z. */
     run_at: z.iso.datetime({ offset: true }).optional(),
+    /** HTTP target mode: TaskFlow POSTs the job (signed) to this URL instead of a Python handler. */
+    target_url: HTTP_URL.optional(),
+    /** TaskFlow POSTs the final result (signed) here when the job finishes. */
+    callback_url: HTTP_URL.optional(),
   })
   .refine((b) => !(b.delay_ms !== undefined && b.run_at !== undefined), {
     message: "Use either delay_ms or run_at, not both",
@@ -96,3 +104,14 @@ export const PreviewQuery = z.object({
 });
 
 export const QueueParams = z.object({ name: z.enum(QUEUES) });
+
+export const TargetParams = z.object({ job_type: JOB_TYPE });
+export const PutTargetBody = z.object({
+  url: HTTP_URL,
+  timeout_s: z.number().int().min(1).max(900).default(30),
+  enabled: z.boolean().default(true),
+});
+
+export const StatsQuery = z.object({
+  window_min: z.coerce.number().int().min(5).max(1440).default(60),
+});

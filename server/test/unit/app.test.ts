@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/api/app.js";
 import type { JobDetail, JobRow, JobsRepo, NewJob } from "../../src/db/jobs.js";
 import type { QueuesRepo } from "../../src/db/queues.js";
+import type { Db } from "../../src/db/pool.js";
 import type { SchedulesRepo } from "../../src/db/schedules.js";
+import type { TargetsRepo } from "../../src/db/targets.js";
 import { createLogger } from "../../src/lib/logger.js";
 
 const KEY = "test-key-123";
@@ -33,6 +35,8 @@ function fakeRepo(): JobsRepo & { created: NewJob[] } {
         started_at: null,
         finished_at: null,
         schedule_id: null,
+        target_url: job.targetUrl ?? null,
+        callback_url: job.callbackUrl ?? null,
       };
       rows.set(row.id, row);
       return { job: row, created: true };
@@ -64,6 +68,8 @@ function app(repo = fakeRepo()) {
     jobs: repo,
     schedules: {} as SchedulesRepo,
     queues: {} as QueuesRepo,
+    targets: {} as TargetsRepo,
+    db: {} as Db,
     apiKey: KEY,
     logger: createLogger("test", "silent"),
   });
@@ -115,6 +121,8 @@ describe("POST /v1/jobs", () => {
     [{ type: "x", delay_ms: -1 }, "delay_ms"],
     [{ type: "x", run_at: "tomorrow" }, "run_at"],
     [{ type: "x", delay_ms: 10, run_at: "2030-01-01T00:00:00Z" }, "run_at"],
+    [{ type: "x", target_url: "ftp://example.com" }, "target_url"],
+    [{ type: "x", callback_url: "not a url" }, "callback_url"],
   ])("rejects invalid body %j", async (body, field) => {
     const res = await app().http.post("/v1/jobs").set("x-api-key", KEY).send(body);
     expect(res.status).toBe(400);

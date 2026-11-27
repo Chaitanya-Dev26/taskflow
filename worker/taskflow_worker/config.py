@@ -45,6 +45,8 @@ class Settings(BaseModel):
     retry_cap_ms: int = 300_000
     heartbeat_interval_s: float = 5.0
     alive_ttl_s: int = 15
+    signing_secret: str = "dev-signing-secret-change-me"
+    allow_private_targets: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -65,6 +67,8 @@ class Settings(BaseModel):
             ("RETRY_CAP_MS", "retry_cap_ms"),
             ("HEARTBEAT_INTERVAL_S", "heartbeat_interval_s"),
             ("ALIVE_TTL_S", "alive_ttl_s"),
+            ("TASKFLOW_SIGNING_SECRET", "signing_secret"),
+            ("ALLOW_PRIVATE_TARGETS", "allow_private_targets"),
         ):
             if v := env.get(key):
                 data[field] = v

@@ -64,11 +64,20 @@ class Store:
                       AND state IN ('queued', 'retrying', 'scheduled')
                       AND run_at <= now()
                 RETURNING id, type, queue, payload, attempts, max_attempts, timeout_s,
-                          created_at, run_at""",
+                          created_at, run_at, target_url""",
                 (worker_id, job_id),
             ).fetchone()
             if row is None:
                 return None
+            # HTTP target mode: a per-job target_url (signed with the global secret) wins over
+            # a target registered for the job type (signed with that target's own secret).
+            target = self.conn.execute(
+                "SELECT url, secret, timeout_s FROM targets WHERE job_type = %s AND enabled",
+                (row["type"],),
+            ).fetchone()
+            row["registered_target"] = target
+            if row["timeout_s"] is None and target is not None and row["target_url"] is None:
+                row["timeout_s"] = target["timeout_s"]
             if row["max_attempts"] is None or row["timeout_s"] is None:
                 max_attempts, timeout_s = defaults(row["type"])
                 row["max_attempts"] = row["max_attempts"] or max_attempts

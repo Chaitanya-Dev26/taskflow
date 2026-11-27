@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://taskflow.dev/contracts/job.schema.json",
+  "title": "TaskFlow wire contracts",
+  "description": "Shapes shared by the API (Node), workers (Python), SDKs and HTTP targets. Redis carries only job ids; everything else lives in Postgres.",
+  "$defs": {
+    "JobState": {
+      "enum": ["scheduled", "queued", "running", "retrying", "succeeded", "dead", "cancelled"]
+    },
+    "Queue": { "enum": ["high", "default", "low"] },
+    "Job": {
+      "type": "object",
+      "required": ["id", "type", "queue", "payload", "state", "attempts", "run_at", "created_at"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "type": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,100}$" },
+        "queue": { "$ref": "#/$defs/Queue" },
+        "payload": { "type": "object" },
+        "state": { "$ref": "#/$defs/JobState" },
+        "attempts": { "type": "integer", "minimum": 0 },
+        "max_attempts": { "type": ["integer", "null"], "minimum": 1 },
+        "timeout_s": { "type": ["integer", "null"], "minimum": 1 },
+        "run_at": { "type": "string", "format": "date-time" },
+        "idempotency_key": { "type": ["string", "null"] },
+        "worker_id": { "type": ["string", "null"] },
+        "last_error": { "type": ["string", "null"] },
+        "result": {},
+        "schedule_id": { "type": ["string", "null"], "format": "uuid" },
+        "target_url": { "type": ["string", "null"], "format": "uri" },
+        "callback_url": { "type": ["string", "null"], "format": "uri" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "started_at": { "type": ["string", "null"], "format": "date-time" },
+        "finished_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "TargetDispatch": {
+      "description": "Body TaskFlow POSTs to an HTTP target. Header X-TaskFlow-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, '<t>.<raw body>')>. Respond 2xx (JSON body becomes the result), 429/5xx to retry, other 4xx to fail permanently.",
+      "type": "object",
+      "required": ["job_id", "type", "queue", "attempt", "max_attempts", "payload"],
+      "properties": {
+        "job_id": { "type": "string", "format": "uuid" },
+        "type": { "type": "string" },
+        "queue": { "$ref": "#/$defs/Queue" },
+        "attempt": { "type": "integer", "minimum": 1 },
+        "max_attempts": { "type": "integer", "minimum": 1 },
+        "payload": { "type": "object" }
+      }
+    },
+    "Callback": {
+      "description": "Body TaskFlow POSTs to a job's callback_url when it reaches a final state. Signed like TargetDispatch with the global signing secret.",
+      "type": "object",
+      "required": ["event", "job"],
+      "properties": {
+        "event": { "enum": ["job.succeeded", "job.dead", "job.cancelled"] },
+        "job": { "$ref": "#/$defs/Job" }
+      }
+    }
+  }
+}

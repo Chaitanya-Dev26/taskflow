@@ -2,6 +2,7 @@ import { loadConfig } from "../config.js";
 import { createJobsRepo } from "../db/jobs.js";
 import { createQueuesRepo } from "../db/queues.js";
 import { createSchedulesRepo } from "../db/schedules.js";
+import { createTargetsRepo } from "../db/targets.js";
 import { createPool } from "../db/pool.js";
 import { createLogger } from "../lib/logger.js";
 import { createRedis } from "../redis/client.js";
@@ -16,6 +17,8 @@ const app = createApp({
   jobs: createJobsRepo(db),
   schedules: createSchedulesRepo(db),
   queues: createQueuesRepo(db, redis),
+  targets: createTargetsRepo(db),
+  db,
   apiKey: config.TASKFLOW_API_KEY,
   logger,
   ready: async () => {

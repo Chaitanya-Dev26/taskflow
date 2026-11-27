@@ -5,6 +5,7 @@ import { createApp } from "../../src/api/app.js";
 import { createJobsRepo } from "../../src/db/jobs.js";
 import { createQueuesRepo } from "../../src/db/queues.js";
 import { createSchedulesRepo } from "../../src/db/schedules.js";
+import { createTargetsRepo } from "../../src/db/targets.js";
 import { createPool } from "../../src/db/pool.js";
 import { createLogger } from "../../src/lib/logger.js";
 import { TEST_DB_URL, TEST_REDIS_URL, insertJob, resetState, setupTestDb } from "./helpers.js";
@@ -23,6 +24,8 @@ beforeAll(async () => {
       jobs: createJobsRepo(db),
       schedules: createSchedulesRepo(db),
       queues: createQueuesRepo(db, redis),
+      targets: createTargetsRepo(db),
+      db,
       apiKey: KEY,
       logger: createLogger("test", "silent"),
     }),
@@ -38,6 +41,7 @@ export const get = (path: string) => http.get(path).set("x-api-key", KEY);
 const post = (path: string, body: object = {}) => http.post(path).set("x-api-key", KEY).send(body);
 const patch = (path: string, body: object) => http.patch(path).set("x-api-key", KEY).send(body);
 const del = (path: string) => http.delete(path).set("x-api-key", KEY);
+const put = (path: string, body: object) => http.put(path).set("x-api-key", KEY).send(body);
 
 describe("GET /v1/jobs", () => {
   it("paginates newest-first with a stable cursor and no duplicates or gaps", async () => {
@@ -238,5 +242,62 @@ describe("cancel", () => {
     const done = await insertJob(db, { state: "succeeded" });
     expect((await post(`/v1/jobs/${running}/cancel`)).status).toBe(409);
     expect((await post(`/v1/jobs/${done}/cancel`)).status).toBe(409);
+  });
+});
+
+describe("targets API (HTTP target mode)", () => {
+  beforeEach(async () => {
+    await db.query("TRUNCATE targets");
+  });
+
+  it("registers a target, shows the secret only once, rotates and deletes it", async () => {
+    const created = await put("/v1/targets/make_invoice", { url: "https://shop.example.com/api/jobs/invoice" });
+    expect(created.status).toBe(201);
+    expect(created.body.target.secret).toMatch(/^tfsec_[0-9a-f]{48}$/);
+
+    const updated = await put("/v1/targets/make_invoice", { url: "https://shop.example.com/v2", timeout_s: 10 });
+    expect(updated.status).toBe(200);
+    expect(updated.body.target).toMatchObject({ url: "https://shop.example.com/v2", timeout_s: 10 });
+    expect(updated.body.target.secret).toBeUndefined();
+    expect((await get("/v1/targets")).body.targets[0].secret).toBeUndefined();
+
+    const rotated = await post("/v1/targets/make_invoice/rotate-secret");
+    expect(rotated.body.target.secret).not.toBe(created.body.target.secret);
+    expect((await del("/v1/targets/make_invoice")).status).toBe(204);
+    expect((await del("/v1/targets/make_invoice")).status).toBe(404);
+  });
+
+  it("rejects non-http(s) target URLs", async () => {
+    expect((await put("/v1/targets/x", { url: "file:///etc/passwd" })).status).toBe(400);
+  });
+
+  it("stores target_url and callback_url on submitted jobs", async () => {
+    const res = await post("/v1/jobs", {
+      type: "make_invoice",
+      target_url: "https://shop.example.com/api/jobs/invoice",
+      callback_url: "https://shop.example.com/api/taskflow/callback",
+    });
+    expect(res.body.job).toMatchObject({
+      target_url: "https://shop.example.com/api/jobs/invoice",
+      callback_url: "https://shop.example.com/api/taskflow/callback",
+    });
+  });
+});
+
+describe("GET /v1/stats", () => {
+  it("returns per-minute outcome buckets with percentiles and totals", async () => {
+    const id = await insertJob(db, { state: "succeeded", attempts: 1 });
+    await db.query(
+      `INSERT INTO job_attempts (job_id, attempt_no, worker_id, finished_at, outcome, duration_ms)
+       VALUES ($1, 1, 'w', now(), 'succeeded', 40)`,
+      [id],
+    );
+    const res = await get("/v1/stats?window_min=30");
+    expect(res.status).toBe(200);
+    expect(res.body.bucket_s).toBe(60);
+    expect(res.body.buckets.length).toBeGreaterThanOrEqual(30);
+    const last = res.body.buckets.at(-1);
+    expect(last).toMatchObject({ succeeded: 1, p50_ms: 40 });
+    expect(res.body.totals_by_state).toEqual({ succeeded: 1 });
   });
 });

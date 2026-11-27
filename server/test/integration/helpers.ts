@@ -25,7 +25,7 @@ export async function setupTestDb(): Promise<void> {
 }
 
 export async function resetState(db: pg.Pool, redis: Redis): Promise<void> {
-  await db.query("TRUNCATE jobs, job_attempts, job_logs, workers, outbox, schedules RESTART IDENTITY CASCADE");
+  await db.query("TRUNCATE jobs, job_attempts, job_logs, workers, outbox, schedules, callbacks RESTART IDENTITY CASCADE");
   await db.query("UPDATE queues SET paused = false");
   await redis.flushdb();
 }

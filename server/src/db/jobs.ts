@@ -23,6 +23,8 @@ export interface JobRow {
   started_at: Date | null;
   finished_at: Date | null;
   schedule_id: string | null;
+  target_url: string | null;
+  callback_url: string | null;
 }
 
 export interface AttemptRow {

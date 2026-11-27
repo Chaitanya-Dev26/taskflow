@@ -20,6 +20,7 @@ from .config import Settings
 from .context import JobContext
 from .errors import JobTimeout, PermanentError, UnknownTaskError
 from .heartbeat import Heartbeat
+from .http_dispatch import dispatch
 from .logging import get_logger
 from .registry import Registry
 from .store import JobRow, Store
@@ -216,6 +217,24 @@ class Worker:
             log.warning("job failed; out of attempts -> dead letter", error=error)
 
     def _execute(self, job: JobRow, ctx: JobContext) -> Any:
+        if job.get("target_url"):
+            return dispatch(
+                ctx,
+                job["target_url"],
+                self.settings.signing_secret,
+                job["payload"],
+                self.effective_timeout_s(job),
+                self.settings.allow_private_targets,
+            )
+        if target := job.get("registered_target"):
+            return dispatch(
+                ctx,
+                target["url"],
+                target["secret"],
+                job["payload"],
+                self.effective_timeout_s(job),
+                self.settings.allow_private_targets,
+            )
         spec = self.registry.get(job["type"])
         if spec is None:
             raise UnknownTaskError(f"no handler registered for job type {job['type']!r}")

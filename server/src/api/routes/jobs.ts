@@ -18,6 +18,8 @@ export function jobsRouter(jobs: JobsRepo): Router {
       timeoutS: body.timeout_s,
       delayMs: body.delay_ms,
       runAt: body.run_at ? new Date(body.run_at) : undefined,
+      targetUrl: body.target_url,
+      callbackUrl: body.callback_url,
       idempotencyKey,
       idempotencyFingerprint: idempotencyKey ? fingerprint(body) : undefined,
     });
