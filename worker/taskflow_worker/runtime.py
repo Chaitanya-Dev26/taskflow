@@ -14,18 +14,18 @@ from typing import Any
 
 import redis
 
+from .backoff import backoff_ms
 from .config import Settings
 from .context import JobContext
+from .errors import JobTimeout, PermanentError, UnknownTaskError
+from .heartbeat import Heartbeat
 from .logging import get_logger
 from .registry import Registry
 from .store import JobRow, Store
+from .timeouts import time_limit
 
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_TIMEOUT_S = 30
-
-
-class UnknownTaskError(Exception):
-    pass
 
 
 def to_jsonable(value: Any) -> Any:
@@ -77,8 +77,18 @@ class Worker:
 
     def run(self) -> None:
         self.store.register_worker(self.id, socket.gethostname(), os.getpid(), self.queues)
+        # The heartbeat uses its own DB connection: psycopg connections serialize access.
+        heartbeat = Heartbeat(
+            self.id,
+            self.redis,
+            Store(self.settings.database_url),
+            self.settings.heartbeat_interval_s,
+            self.settings.alive_ttl_s,
+        )
+        heartbeat.start()
         self.log.info("worker started", queues=self.queues, tasks=self.registry.names())
         idle_ms = self.settings.idle_sleep_min_ms
+        clean_exit = False
         try:
             while not self._stop.is_set():
                 if self.run_once():
@@ -87,9 +97,19 @@ class Worker:
                     # Exponential idle backoff keeps Redis load low when queues are empty.
                     self._stop.wait(idle_ms / 1000)
                     idle_ms = min(idle_ms * 2, self.settings.idle_sleep_max_ms)
+            clean_exit = True
         finally:
-            self.store.set_worker_status(self.id, "stopped")
-            self.log.info("worker stopped")
+            # Crash-only design: on an infrastructure error (Postgres/Redis unreachable) we do
+            # NOT deregister. We stop beating and exit non-zero; the orchestrator restarts us,
+            # and the reaper recovers whatever is left in our processing list once the alive
+            # key expires. One recovery path for every failure, and it is the tested one.
+            heartbeat.stop(deregister=clean_exit)
+            heartbeat.store.close()
+            if clean_exit:
+                self.store.set_worker_status(self.id, "stopped")
+                self.log.info("worker stopped")
+            else:
+                self.log.error("worker crashed; leaving in-flight jobs for the reaper")
 
     # ---- work ----------------------------------------------------------------------------
 
@@ -105,14 +125,29 @@ class Worker:
         job_id = self.dequeue()
         if job_id is None:
             return False
-        try:
-            self.process(job_id)
-        finally:
-            self.redis.lrem(self.processing_key, 1, job_id)
+        self.process(job_id)
+        # Only after the outcome is committed in Postgres: if we crash before this line,
+        # the reaper finds the id here and recovers it.
+        self.redis.lrem(self.processing_key, 1, job_id)
         return True
 
+    def defaults_for(self, job_type: str) -> tuple[int, int]:
+        """(max_attempts, timeout_s): the @task values, else the global defaults."""
+        spec = self.registry.get(job_type)
+        return (
+            (spec.max_attempts if spec and spec.max_attempts else DEFAULT_MAX_ATTEMPTS),
+            (spec.timeout if spec and spec.timeout else DEFAULT_TIMEOUT_S),
+        )
+
+    def effective_max_attempts(self, job: JobRow) -> int:
+        """Per-job value wins, then the @task default, then the global default."""
+        return int(job["max_attempts"] or self.defaults_for(job["type"])[0])
+
+    def effective_timeout_s(self, job: JobRow) -> int:
+        return int(job["timeout_s"] or self.defaults_for(job["type"])[1])
+
     def process(self, job_id: str) -> None:
-        job = self.store.claim(job_id, self.id)
+        job = self.store.claim(job_id, self.id, self.defaults_for)
         if job is None:
             self.log.debug("skipped id (duplicate, cancelled or finished)", job_id=job_id)
             return
@@ -126,29 +161,51 @@ class Worker:
             _log_sink=self.store.add_log,
         )
         started = time.monotonic()
+
+        def elapsed_ms() -> int:
+            return int((time.monotonic() - started) * 1000)
+
         try:
-            result = self._execute(job, ctx)
-        except Exception as exc:  # noqa: BLE001 - handler errors are data, not crashes
-            duration_ms = int((time.monotonic() - started) * 1000)
+            with time_limit(self.effective_timeout_s(job)):
+                result = self._execute(job, ctx)
+        except JobTimeout as exc:
+            self._on_failure(job, ctx, f"JobTimeout: {exc}", "timed_out", elapsed_ms(), log)
+            return
+        except PermanentError as exc:
             error = f"{type(exc).__name__}: {exc}"
             ctx.log(traceback.format_exc(limit=20), level="error")
-            self.store.fail_permanently(job, self.id, error, duration_ms)
-            log.warning("job failed", error=error, duration_ms=duration_ms)
+            self.store.fail_permanently(job, self.id, error, "failed", elapsed_ms())
+            log.warning("job failed permanently", error=error)
             return
-        duration_ms = int((time.monotonic() - started) * 1000)
+        except Exception as exc:  # noqa: BLE001 - handler errors are data, not crashes
+            ctx.log(traceback.format_exc(limit=20), level="error")
+            self._on_failure(job, ctx, f"{type(exc).__name__}: {exc}", "failed", elapsed_ms(), log)
+            return
+
+        duration_ms = elapsed_ms()
         if self.store.complete(job, self.id, to_jsonable(result), duration_ms):
             log.info("job succeeded", duration_ms=duration_ms)
         else:
             log.warning("job finished but was re-assigned meanwhile; result discarded")
 
-    def effective_max_attempts(self, job: JobRow) -> int:
-        """Per-job value wins, then the @task default, then the global default."""
-        spec = self.registry.get(job["type"])
-        return int(job["max_attempts"] or (spec and spec.max_attempts) or DEFAULT_MAX_ATTEMPTS)
-
-    def effective_timeout_s(self, job: JobRow) -> int:
-        spec = self.registry.get(job["type"])
-        return int(job["timeout_s"] or (spec and spec.timeout) or DEFAULT_TIMEOUT_S)
+    def _on_failure(
+        self,
+        job: JobRow,
+        ctx: JobContext,
+        error: str,
+        outcome: str,
+        duration_ms: int,
+        log: Any,
+    ) -> None:
+        if job["attempts"] < ctx.max_attempts:
+            delay = backoff_ms(
+                job["attempts"], self.settings.retry_base_ms, self.settings.retry_cap_ms
+            )
+            self.store.schedule_retry(job, self.id, error, outcome, duration_ms, delay)
+            log.warning("job failed; retry scheduled", error=error, retry_in_ms=delay)
+        else:
+            self.store.fail_permanently(job, self.id, error, outcome, duration_ms)
+            log.warning("job failed; out of attempts -> dead letter", error=error)
 
     def _execute(self, job: JobRow, ctx: JobContext) -> Any:
         spec = self.registry.get(job["type"])

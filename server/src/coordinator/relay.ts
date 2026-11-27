@@ -2,7 +2,7 @@ import pg from "pg";
 import type { Db } from "../db/pool.js";
 import type { Logger } from "../lib/logger.js";
 import type { Redis } from "../redis/client.js";
-import { keys } from "../redis/keys.js";
+import { delayedMember, keys } from "../redis/keys.js";
 
 interface OutboxRow {
   id: string;
@@ -109,7 +109,7 @@ export class OutboxRelay {
 
       const pipeline = this.redis.multi();
       for (const row of rows) {
-        if (row.target === "delayed") pipeline.zadd(keys.delayed, row.run_at.getTime(), row.job_id);
+        if (row.target === "delayed") pipeline.zadd(keys.delayed, row.run_at.getTime(), delayedMember(row.queue, row.job_id));
         else pipeline.lpush(keys.queue(row.queue), row.job_id);
       }
       const results = await pipeline.exec();

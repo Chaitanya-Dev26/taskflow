@@ -18,6 +18,10 @@ class Settings(BaseModel):
     idle_sleep_min_ms: int = 5
     idle_sleep_max_ms: int = 200
     log_level: str = "info"
+    retry_base_ms: int = 1000
+    retry_cap_ms: int = 300_000
+    heartbeat_interval_s: float = 5.0
+    alive_ttl_s: int = 15
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -33,4 +37,12 @@ class Settings(BaseModel):
             data["queues"] = [q.strip() for q in v.split(",") if q.strip()]
         if v := env.get("LOG_LEVEL"):
             data["log_level"] = v
+        for key, field in (
+            ("RETRY_BASE_MS", "retry_base_ms"),
+            ("RETRY_CAP_MS", "retry_cap_ms"),
+            ("HEARTBEAT_INTERVAL_S", "heartbeat_interval_s"),
+            ("ALIVE_TTL_S", "alive_ttl_s"),
+        ):
+            if v := env.get(key):
+                data[field] = v
         return cls.model_validate(data)

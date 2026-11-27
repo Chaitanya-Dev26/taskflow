@@ -4,7 +4,9 @@ import type { JobsRepo } from "../db/jobs.js";
 import type { Logger } from "../lib/logger.js";
 import { apiKeyAuth } from "./auth.js";
 import { errorHandler } from "./errors.js";
+import { deadLetterRouter } from "./routes/deadLetter.js";
 import { jobsRouter } from "./routes/jobs.js";
+import { workersRouter } from "./routes/workers.js";
 
 export interface AppDeps {
   jobs: JobsRepo;
@@ -35,6 +37,8 @@ export function createApp(deps: AppDeps) {
   const v1 = express.Router();
   v1.use(apiKeyAuth(deps.apiKey));
   v1.use("/jobs", jobsRouter(deps.jobs));
+  v1.use("/dead-letter", deadLetterRouter(deps.jobs));
+  v1.use("/workers", workersRouter(deps.jobs));
   app.use("/v1", v1);
 
   app.use((_req, res) => {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
@@ -9,6 +10,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 JobRow = dict[str, Any]
+# Given a job type, return its effective (max_attempts, timeout_s) defaults.
+DefaultsResolver = Callable[[str], tuple[int, int]]
 
 
 class Store:
@@ -37,13 +40,20 @@ class Store:
             (status, worker_id),
         )
 
+    def heartbeat(self, worker_id: str) -> None:
+        self.conn.execute(
+            "UPDATE workers SET last_heartbeat_at = now() WHERE id = %s", (worker_id,)
+        )
+
     # ---- jobs ----------------------------------------------------------------------------
 
-    def claim(self, job_id: str, worker_id: str) -> JobRow | None:
+    def claim(self, job_id: str, worker_id: str, defaults: DefaultsResolver) -> JobRow | None:
         """Atomically take ownership of a job.
 
         The WHERE clause is the safety net for at-least-once delivery: duplicate ids in Redis,
         cancelled jobs and already-finished jobs all match zero rows and are skipped.
+        NULL max_attempts / timeout_s are filled with the handler's defaults so that the
+        coordinator (which doesn't know handler defaults) sees the effective values.
         """
         with self.conn.transaction():
             row = self.conn.execute(
@@ -53,13 +63,22 @@ class Store:
                     WHERE id = %s
                       AND state IN ('queued', 'retrying', 'scheduled')
                       AND run_at <= now()
-                RETURNING id, type, queue, payload, attempts, max_attempts, timeout_s""",
+                RETURNING id, type, queue, payload, attempts, max_attempts, timeout_s,
+                          created_at, run_at""",
                 (worker_id, job_id),
             ).fetchone()
             if row is None:
                 return None
+            if row["max_attempts"] is None or row["timeout_s"] is None:
+                max_attempts, timeout_s = defaults(row["type"])
+                row["max_attempts"] = row["max_attempts"] or max_attempts
+                row["timeout_s"] = row["timeout_s"] or timeout_s
+                self.conn.execute(
+                    "UPDATE jobs SET max_attempts = %s, timeout_s = %s WHERE id = %s",
+                    (row["max_attempts"], row["timeout_s"], job_id),
+                )
             self.conn.execute(
-                """INSERT INTO job_attempts (job_id, attempt_no, worker_id) VALUES (%s, %s, %s)""",
+                "INSERT INTO job_attempts (job_id, attempt_no, worker_id) VALUES (%s, %s, %s)",
                 (job_id, row["attempts"], worker_id),
             )
             self.conn.execute(
@@ -75,23 +94,55 @@ class Store:
         with self.conn.transaction():
             cur = self.conn.execute(
                 """UPDATE jobs SET state = 'succeeded', result = %s, last_error = NULL,
-                          finished_at = now()
+                          worker_id = %s, finished_at = now()
                     WHERE id = %s AND attempts = %s AND state IN ('running', 'retrying')""",
-                (Jsonb(result), job["id"], job["attempts"]),
+                (Jsonb(result), worker_id, job["id"], job["attempts"]),
             )
             self._finish_attempt(job, "succeeded", None, duration_ms)
             self._worker_done(worker_id)
             return cur.rowcount == 1
 
-    def fail_permanently(self, job: JobRow, worker_id: str, error: str, duration_ms: int) -> bool:
+    def schedule_retry(
+        self,
+        job: JobRow,
+        worker_id: str,
+        error: str,
+        outcome: str,
+        duration_ms: int,
+        delay_ms: int,
+    ) -> bool:
+        """Record a failed attempt and re-queue the job after `delay_ms` (via the outbox)."""
+        with self.conn.transaction():
+            row = self.conn.execute(
+                """UPDATE jobs
+                      SET state = 'retrying', last_error = %s, worker_id = NULL,
+                          run_at = now() + make_interval(secs => %s / 1000.0)
+                    WHERE id = %s AND attempts = %s AND state = 'running'
+                RETURNING queue, run_at""",
+                (error, delay_ms, job["id"], job["attempts"]),
+            ).fetchone()
+            self._finish_attempt(job, outcome, error, duration_ms)
+            self._worker_done(worker_id)
+            if row is None:
+                return False
+            self.conn.execute(
+                """INSERT INTO outbox (job_id, queue, target, run_at) VALUES (%s, %s, %s, %s)""",
+                (job["id"], row["queue"], "delayed" if delay_ms > 0 else "ready", row["run_at"]),
+            )
+            return True
+
+    def fail_permanently(
+        self, job: JobRow, worker_id: str, error: str, outcome: str, duration_ms: int
+    ) -> bool:
         """Move a job to the dead-letter state (`dead`)."""
         with self.conn.transaction():
             cur = self.conn.execute(
-                """UPDATE jobs SET state = 'dead', last_error = %s, finished_at = now()
+                """UPDATE jobs SET state = 'dead', last_error = %s, worker_id = %s,
+                          finished_at = now()
                     WHERE id = %s AND attempts = %s AND state IN ('running', 'retrying')""",
-                (error, job["id"], job["attempts"]),
+                (error, worker_id, job["id"], job["attempts"]),
             )
-            self._finish_attempt(job, "failed", error, duration_ms)
+            self._finish_attempt(job, outcome, error, duration_ms)
             self._worker_done(worker_id)
             return cur.rowcount == 1
 

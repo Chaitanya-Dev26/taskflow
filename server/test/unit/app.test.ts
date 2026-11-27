@@ -38,6 +38,18 @@ function fakeRepo(): JobsRepo & { created: NewJob[] } {
       const row = rows.get(id);
       return row ? ({ ...row, attempts_detail: [], logs: [] } satisfies JobDetail) : null;
     },
+    async list() {
+      return { items: [...rows.values()], nextCursor: null };
+    },
+    async retry() {
+      return { ok: false, reason: "not_found" };
+    },
+    async replayDead() {
+      return 0;
+    },
+    async listWorkers() {
+      return [];
+    },
   };
 }
 

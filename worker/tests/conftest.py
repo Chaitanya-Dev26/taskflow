@@ -70,7 +70,15 @@ def registry() -> Registry:
 
 @pytest.fixture
 def worker(db: psycopg.Connection[Any], r: redis.Redis, registry: Registry) -> Iterator[Worker]:
-    settings = Settings(database_url=TEST_DB_URL, redis_url=TEST_REDIS_URL, lua_dir=REPO / "lua")
+    settings = Settings(
+        database_url=TEST_DB_URL,
+        redis_url=TEST_REDIS_URL,
+        lua_dir=REPO / "lua",
+        retry_base_ms=1000,
+        retry_cap_ms=5000,
+        heartbeat_interval_s=0.2,
+        alive_ttl_s=2,
+    )
     store = Store(TEST_DB_URL)
     w = Worker(settings, registry, store=store, redis_client=r, worker_id="test-worker-1")
     store.register_worker(w.id, "testhost", 1, settings.queues)

@@ -46,6 +46,7 @@ services:
     build: { context: ., dockerfile: server/Dockerfile }
     image: taskflow-server:dev
     command: ["node", "dist/api/main.js"]
+    restart: unless-stopped
     environment: *server-env
     ports: ["${API_PORT:-8080}:8080"]
     depends_on:
@@ -61,6 +62,7 @@ services:
     build: { context: ., dockerfile: server/Dockerfile }
     image: taskflow-server:dev
     command: ["node", "dist/coordinator/main.js"]
+    restart: unless-stopped
     environment: *server-env
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -69,6 +71,7 @@ services:
   worker:
     build: { context: ., dockerfile: worker/Dockerfile }
     image: taskflow-worker:dev
+    restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://taskflow:taskflow@postgres:5432/taskflow
       REDIS_URL: redis://redis:6379

@@ -11,6 +11,8 @@ const EnvSchema = z.object({
   LUA_DIR: z.string().default(path.resolve(process.cwd(), "../lua")),
   RELAY_POLL_MS: z.coerce.number().int().positive().default(500),
   RELAY_BATCH_SIZE: z.coerce.number().int().positive().default(500),
+  PROMOTER_INTERVAL_MS: z.coerce.number().int().positive().default(200),
+  REAPER_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
 });
 
 export type Config = z.infer<typeof EnvSchema>;

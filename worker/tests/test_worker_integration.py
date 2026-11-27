@@ -91,14 +91,14 @@ def test_paused_queue_is_skipped(
     assert worker.run_once() is True
 
 
-def test_handler_exception_marks_job_dead_with_error(
+def test_handler_exception_on_last_attempt_marks_job_dead(
     worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
 ) -> None:
     def boom(ctx: JobContext, payload: dict[str, Any]) -> None:
         raise ValueError("bad input")
 
     add(registry, "boom", boom)
-    jid = insert_job(db, "boom")
+    jid = insert_job(db, "boom", max_attempts=1)
     r.lpush("tf:q:default", jid)
     worker.run_once()
     state, _, _, err = job(db, jid)
@@ -114,6 +114,17 @@ def test_unknown_job_type_fails_cleanly(
     worker.run_once()
     state, _, _, err = job(db, jid)
     assert state == "dead" and "no handler registered" in err
+
+
+def test_claim_fills_effective_defaults_into_the_row(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+) -> None:
+    add(registry, "t", lambda c, p: None, max_attempts=6, timeout=11)
+    jid = insert_job(db, "t")
+    r.lpush("tf:q:default", jid)
+    worker.run_once()
+    row = db.execute("SELECT max_attempts, timeout_s FROM jobs WHERE id = %s", (jid,)).fetchone()
+    assert row is not None and tuple(row) == (6, 11)
 
 
 def test_effective_max_attempts_resolution(worker: Worker, registry: Registry) -> None:
