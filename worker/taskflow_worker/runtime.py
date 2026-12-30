@@ -81,8 +81,11 @@ class Worker:
         signal.signal(signal.SIGTERM, self.request_stop)
         signal.signal(signal.SIGINT, self.request_stop)
 
+    def register(self, store: Store) -> None:
+        store.register_worker(self.id, socket.gethostname(), os.getpid(), self.queues)
+
     def run(self) -> None:
-        self.store.register_worker(self.id, socket.gethostname(), os.getpid(), self.queues)
+        self.register(self.store)
         zero_init(self.registry.names(), self.queues)
         serve(self.settings.metrics_port)
         # The heartbeat uses its own DB connection: psycopg connections serialize access.
@@ -92,6 +95,7 @@ class Worker:
             Store(self.settings.database_url),
             self.settings.heartbeat_interval_s,
             self.settings.alive_ttl_s,
+            register=self.register,
         )
         heartbeat.start()
         self.log.info("worker started", queues=self.settings.queues, tasks=self.registry.names())

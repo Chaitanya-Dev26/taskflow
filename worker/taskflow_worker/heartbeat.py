@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 
 import redis
 
@@ -24,12 +25,14 @@ class Heartbeat:
         store: Store,
         interval_s: float,
         ttl_s: int,
+        register: Callable[[Store], None] | None = None,
     ) -> None:
         self.worker_id = worker_id
         self.redis = redis_client
         self.store = store
         self.interval_s = interval_s
         self.ttl_s = ttl_s
+        self._register = register  # re-creates this worker's row if it was pruned
         self.alive_key = f"tf:alive:{worker_id}"
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="heartbeat", daemon=True)
@@ -50,7 +53,9 @@ class Heartbeat:
         pipe.sadd("tf:workers", self.worker_id)
         pipe.execute()
         try:
-            self.store.heartbeat(self.worker_id)
+            if not self.store.heartbeat(self.worker_id) and self._register is not None:
+                self.log.warning("worker row was pruned while frozen; registering again")
+                self._register(self.store)
         except Exception as exc:  # noqa: BLE001 - Postgres hiccup must not stop the Redis beat
             self.log.warning("heartbeat db update failed", error=str(exc))
 

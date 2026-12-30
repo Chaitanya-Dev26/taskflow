@@ -147,6 +147,7 @@ leader observable (`tf_coordinator_is_leader`).
 | Worker died after taking an id but before claiming | Same | Id restored to its queue via the outbox |
 | Redis wiped (`FLUSHALL`, empty replica, data loss) | `tf:epoch` missing (checked every 1 s) | Every waiting job re-enqueued from Postgres; pauses resynced; workers re-register on their next heartbeat |
 | Worker dies **after** a Redis wipe | Postgres sweep (no heartbeat for 60 s) | Same as a lost attempt |
+| Worker freezes past its heartbeat TTL, then resumes | Same as a killed worker | The job it was running is recovered. The worker returns to `active` with its next heartbeat or claim, and registers again if its row was pruned |
 | Last writes lost from Redis, epoch intact | Reconciler (jobs due > 10 min, not started) | Re-enqueued; duplicates are skipped at claim |
 | Redis append-only file damaged | Redis start script (`redis-check-aof`) | Repaired, `tf:epoch` deleted → full rebuild from Postgres |
 | Leader coordinator dies | Its advisory lock is released with its connection | Standby takes the lock within ~2 s |

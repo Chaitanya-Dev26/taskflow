@@ -41,10 +41,21 @@ class Store:
             (status, worker_id),
         )
 
-    def heartbeat(self, worker_id: str) -> None:
-        self.conn.execute(
-            "UPDATE workers SET last_heartbeat_at = now() WHERE id = %s", (worker_id,)
+    def heartbeat(self, worker_id: str) -> bool:
+        """Record that the worker is alive. Returns False if its row no longer exists.
+
+        A worker that froze (laptop sleep, VM pause) may have been marked `dead` meanwhile. A
+        heartbeat disproves that, and the status must say so: the coordinator takes running
+        jobs away from `dead` workers (ISSUE-034). A cleanly `stopped` worker stays stopped.
+        """
+        cur = self.conn.execute(
+            """UPDATE workers
+                  SET last_heartbeat_at = now(),
+                      status = CASE WHEN status = 'dead' THEN 'active' ELSE status END
+                WHERE id = %s""",
+            (worker_id,),
         )
+        return cur.rowcount == 1
 
     # ---- jobs ----------------------------------------------------------------------------
 
@@ -98,8 +109,13 @@ class Store:
                 "INSERT INTO job_attempts (job_id, attempt_no, worker_id) VALUES (%s, %s, %s)",
                 (job_id, row["attempts"], worker_id),
             )
+            # Claiming proves this worker is alive. Recorded in the same transaction, so a worker
+            # resuming from a freeze can't lose this job before its next heartbeat (ISSUE-034).
             self.conn.execute(
-                "UPDATE workers SET current_job_id = %s WHERE id = %s", (job_id, worker_id)
+                """UPDATE workers
+                      SET current_job_id = %s, status = 'active', last_heartbeat_at = now()
+                    WHERE id = %s""",
+                (job_id, worker_id),
             )
             return row
 

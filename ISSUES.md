@@ -38,6 +38,16 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-031 | 7 | Some Python files were never linted (Grafana generator, shop worker, scripts) | ✅ resolved |
 | ISSUE-032 | 7 | **Build bug:** the example shop's Docker image could no longer be built (`EINTEGRITY` on the SDK tarball) | ✅ resolved |
 | ISSUE-033 | 8 | All TaskFlow containers were stopped from outside (twice) during the README checks | 🔴 open (cause not yet found) |
+| ISSUE-034 | 8 | **Bug:** a healthy worker stayed marked `dead` after a freeze, so its longer jobs ran twice | ✅ resolved |
+| ISSUE-035 | 8 | **Bug:** delayed or old jobs are dead-lettered by the first worker that can't run them | 🔴 open |
+| ISSUE-036 | 8 | **Bug:** a result or error Postgres can't store (`NaN`, null character) crashes the worker | 🔴 open |
+| ISSUE-037 | 8 | **Bug:** a timeout that fires inside `ctx.log()` crashes the worker | 🔴 open |
+| ISSUE-038 | 8 | Each cancelled or duplicate id costs a worker up to 200 ms | 🔴 open |
+| ISSUE-039 | 8 | The stale-queue reconciler gets stuck on a large paused queue and piles up duplicate ids | 🔴 open |
+| ISSUE-040 | 8 | The API answers 500 instead of 4xx for bodies over 1 MB and null characters | 🔴 open |
+| ISSUE-041 | 8 | A disabled schedule accepts an invalid cron expression | 🔴 open |
+| ISSUE-042 | 8 | The relay's LISTEN connection is retried only once after it drops | 🔴 open |
+| ISSUE-043 | 8 | Stopping the API can fail a request that is still in progress | 🔴 open |
 
 ---
 
@@ -378,3 +388,66 @@ Status: 🔴 open · ✅ resolved
   1. Ask you whether you stopped the containers yourself.
   2. Read Docker Desktop's host logs around those times.
   3. Watch `docker events` while the stack is idle to see whether it happens again and what precedes it.
+
+---
+
+> ISSUE-034 to ISSUE-043 were found in a full code review on 2026-12-30. Each was reproduced on
+> throwaway copies of Postgres and Redis (an in-memory stand-in), without Docker.
+
+## ISSUE-034 — a healthy worker stayed marked `dead` after a freeze ✅ (real reliability bug)
+- **Phase:** 8 (code review); the cause dates from Phase 2, the impact from the Phase 4 sweep
+- **Symptom:** a worker that froze for longer than its heartbeat TTL (laptop sleep, VM pause) and then resumed kept `status = 'dead'`, although its heartbeats were fresh again.
+- **Impact:** the Postgres sweep recovers `running` jobs of `dead` workers every 5 s. So from then until the worker was restarted, any job it ran for longer than that was declared `lost` and run again elsewhere. On its last attempt, a job could end `dead` although it had succeeded.
+- **Root cause:** the reaper and the sweep both set `dead`, but nothing on the worker's side ever set it back. The heartbeat updated only `last_heartbeat_at`.
+- **Second path to the same bug:** `dead` rows are pruned after 24 h. A worker frozen for longer resumed with no row at all, which the sweep also treats as gone.
+- **Fix (worker only):**
+  1. A heartbeat turns `dead` back into `active`. A cleanly `stopped` worker stays stopped.
+  2. Claiming a job also records the worker as alive, in the same transaction, so a new job is safe even before the next heartbeat.
+  3. If the row was pruned, the heartbeat registers the worker again.
+- **Verified:**
+  - 4 new tests; 3 failed before the fix, and the fourth guards the `stopped` case. pytest 66/66, vitest 93/93, ruff and mypy clean.
+  - Real coordinator and worker processes, worker frozen with `SIGSTOP`, then given an 8 s job while a second worker was idle. Before: started **twice** (`lost`, then `succeeded`). After: started **once**. The same with the row pruned during the freeze.
+  - Not yet run on the Docker stack.
+- **What remains (by design):** a job that was running *during* the freeze is still recovered and may run twice. That is the documented at-least-once case.
+
+## ISSUE-035 — delayed or old jobs are dead-lettered by the first worker that can't run them 🔴 open
+- **Symptom:** with mixed workers, a job created an hour ago and due now went straight to `dead` (`no worker handled job type … within 600s`) when a worker without the handler picked it up first. A fresh job was handed back correctly.
+- **Root cause:** the grace period (`UNKNOWN_TYPE_GRACE_S`) is measured from `created_at`. A long delay, a long backlog or a late retry has used it up before any worker sees the job.
+- **Plan:** measure from when the job first became available to workers, not from its creation.
+
+## ISSUE-036 — a result or error Postgres can't store crashes the worker 🔴 open
+- **Symptom:** a handler returning `NaN`, or a result or error text containing a null character, stops the worker process. The job stays `running` until the reaper recovers it, then does the same to the next worker. An HTTP target can trigger it with its response.
+- **Root cause:** `to_jsonable()` accepts values that Python can serialise but Postgres `jsonb`/`text` rejects, and the outcome is written outside the handler's error handling.
+- **Plan:** clean or reject such values before writing, and record a normal job failure instead of crashing.
+
+## ISSUE-037 — a timeout that fires inside `ctx.log()` crashes the worker 🔴 open
+- **Symptom:** 4 of 5 runs of a handler that logs constantly ended in `another command is already in progress` instead of `timed_out`.
+- **Root cause:** `SIGALRM` interrupts the database call that writes the log line, leaving the shared connection mid-query.
+- **Plan:** hold the timeout back while a log line is being written, or give logs their own connection.
+
+## ISSUE-038 — each cancelled or duplicate id costs a worker up to 200 ms 🔴 open
+- **Symptom:** 60 cancelled ids ahead of one real job delayed it by 11.7 s with one worker.
+- **Root cause:** a side effect of the ISSUE-024 fix: skipping an id counts as "not useful", so the worker backs off as if the queue were empty.
+- **Plan:** back off only after handing a job back, not after skipping an id.
+
+## ISSUE-039 — the reconciler gets stuck on a large paused queue 🔴 open
+- **Symptom:** with 1,000 old jobs waiting in one queue, a lost job in another queue was never rescued, and every run added 1,000 duplicate ids to Redis.
+- **Root cause:** it always takes the 1,000 oldest waiting jobs, paused queues included.
+- **Plan:** skip paused queues, and don't re-add the same jobs on every run.
+
+## ISSUE-040 — the API answers 500 instead of 4xx for some bad requests 🔴 open
+- **Symptom:** a body over 1 MB, or `\u0000` in a payload, returns `500 internal_error`. The SDKs retry 5xx, so they resend a request that can never work.
+- **Plan:** return 413 for oversized bodies and 400 for null characters.
+
+## ISSUE-041 — a disabled schedule accepts an invalid cron expression 🔴 open
+- **Symptom:** `POST /v1/schedules` with `"cron_expr": "not a cron at all", "enabled": false` returns 201. The error only appears when someone enables it.
+- **Plan:** always validate the expression and time zone.
+
+## ISSUE-042 — the relay's LISTEN connection is retried only once 🔴 open
+- **Symptom:** after a database interruption longer than about 1 s, the LISTEN connection never came back. New jobs then wait for the 500 ms poll instead of about 6 ms, until the coordinator restarts.
+- **Plan:** keep retrying until it reconnects.
+
+## ISSUE-043 — stopping the API can fail a request in progress 🔴 open
+- **Symptom:** `SIGTERM` under load returned one `500` among about 3,900 accepted requests. The SDKs' retries hide it.
+- **Root cause:** shutdown closes the database pool without waiting for open requests to finish.
+- **Plan:** wait for the HTTP server to close before closing the pool.
