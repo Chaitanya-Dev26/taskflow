@@ -22,8 +22,8 @@ where its limits are. The reasoning behind the main choices is in the
 ```mermaid
 flowchart TB
     app["Your app<br/>(REST / SDK)"] -->|"POST /v1/jobs"| api["API<br/>Node.js"]
-    dash["Dashboard<br/>Next.js"] --> api
     api -->|"1 transaction:<br/>job + outbox row"| pg[("PostgreSQL<br/>source of truth")]
+    api <--> dash["Dashboard<br/>Next.js"]
     pg -->|"LISTEN/NOTIFY"| coord["Coordinator ×2<br/>leader + standby"]
     coord -->|"outbox relay, delays,<br/>cron, reaper"| redis[("Redis<br/>fast queues")]
     redis -->|"Lua dequeue"| worker["Workers ×N<br/>Python"]

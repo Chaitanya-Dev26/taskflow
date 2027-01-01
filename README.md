@@ -137,10 +137,10 @@ SDKs, checking signatures, result callbacks and cron schedules.
 ```mermaid
 flowchart TB
     app["Your app"] -->|"1. submit a job"| api["API"]
-    dash["Dashboard"] --> api
-    api -->|"1. save it"| pg[("PostgreSQL<br/>every job's state")]
-    pg -->|"2. new jobs"| coord["Coordinator<br/>+ standby"]
-    coord -->|"2. queue them"| redis[("Redis<br/>waiting lines")]
+    api --> pg[("PostgreSQL<br/>every job's state")]
+    api <--> dash["Dashboard"]
+    pg --> coord["Coordinator<br/>+ standby"]
+    coord -->|"2. queue it"| redis[("Redis<br/>waiting lines")]
     redis -->|"3. next job"| worker["Workers"]
     worker -->|"3. claim, 4. save result"| pg
     worker -.->|"4. or call your app"| app
