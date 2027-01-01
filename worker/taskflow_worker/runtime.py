@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import random
 import secrets
@@ -24,20 +23,12 @@ from .http_dispatch import dispatch
 from .logging import get_logger
 from .metrics import BUSY, JOBS, RUN_SECONDS, WAIT_SECONDS, serve, zero_init
 from .registry import Registry
+from .storable import error_text
 from .store import JobRow, Store
 from .timeouts import time_limit
 
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_TIMEOUT_S = 30
-
-
-def to_jsonable(value: Any) -> Any:
-    """Return `value` if it is JSON-serialisable, otherwise a safe representation."""
-    try:
-        json.dumps(value)
-        return value
-    except (TypeError, ValueError):
-        return {"repr": repr(value)[:2000]}
 
 
 def make_worker_id() -> str:
@@ -229,7 +220,7 @@ class Worker:
         except PermanentError as exc:
             RUN_SECONDS.labels(type=job["type"]).observe(elapsed_ms() / 1000)
             JOBS.labels(type=job["type"], outcome="dead").inc()
-            error = f"{type(exc).__name__}: {exc}"
+            error = error_text(exc)
             ctx.log(traceback.format_exc(limit=20), level="error")
             self.store.fail_permanently(job, self.id, error, "failed", elapsed_ms())
             log.warning("job failed permanently", error=error)
@@ -237,13 +228,13 @@ class Worker:
         except Exception as exc:  # noqa: BLE001 - handler errors are data, not crashes
             RUN_SECONDS.labels(type=job["type"]).observe(elapsed_ms() / 1000)
             ctx.log(traceback.format_exc(limit=20), level="error")
-            self._on_failure(job, ctx, f"{type(exc).__name__}: {exc}", "failed", elapsed_ms(), log)
+            self._on_failure(job, ctx, error_text(exc), "failed", elapsed_ms(), log)
             return True
 
         duration_ms = elapsed_ms()
         RUN_SECONDS.labels(type=job["type"]).observe(duration_ms / 1000)
         JOBS.labels(type=job["type"], outcome="succeeded").inc()
-        if self.store.complete(job, self.id, to_jsonable(result), duration_ms):
+        if self.store.complete(job, self.id, result, duration_ms):
             log.info("job succeeded", duration_ms=duration_ms)
         else:
             log.warning("job finished but was re-assigned meanwhile; result discarded")

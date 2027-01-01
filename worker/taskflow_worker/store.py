@@ -9,6 +9,8 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from .storable import clean_text, to_jsonable
+
 JobRow = dict[str, Any]
 # Given a job type, return its (max_attempts, timeout_s) defaults, or None if this worker
 # has no handler for the type (then nothing is persisted: a capable worker will decide).
@@ -189,6 +191,15 @@ class Store:
 
         Returns False when the fence rejected the write (the job was re-assigned meanwhile).
         """
+        try:
+            return self._complete(job, worker_id, to_jsonable(result), duration_ms)
+        except (psycopg.DataError, psycopg.errors.ProgramLimitExceeded) as exc:
+            # Last resort, e.g. a result over Postgres' size limit. The work is done, so keep the
+            # job `succeeded`: failing it would do the work again (ISSUE-036).
+            reason = {"unstorable": clean_text(str(exc))[:500]}
+            return self._complete(job, worker_id, reason, duration_ms)
+
+    def _complete(self, job: JobRow, worker_id: str, result: Any, duration_ms: int) -> bool:
         with self.conn.transaction():
             cur = self.conn.execute(
                 """UPDATE jobs SET state = 'succeeded', result = %s, last_error = NULL,
@@ -213,6 +224,7 @@ class Store:
 
         This worker could run the job, so the grace period for unhandled jobs starts afresh.
         """
+        error = clean_text(error)
         with self.conn.transaction():
             row = self.conn.execute(
                 """UPDATE jobs
@@ -237,6 +249,7 @@ class Store:
         self, job: JobRow, worker_id: str, error: str, outcome: str, duration_ms: int
     ) -> bool:
         """Move a job to the dead-letter state (`dead`)."""
+        error = clean_text(error)
         with self.conn.transaction():
             cur = self.conn.execute(
                 """UPDATE jobs SET state = 'dead', last_error = %s, worker_id = %s,
@@ -251,7 +264,7 @@ class Store:
     def add_log(self, job_id: str, attempt: int, level: str, message: str) -> None:
         self.conn.execute(
             "INSERT INTO job_logs (job_id, attempt_no, level, message) VALUES (%s, %s, %s, %s)",
-            (job_id, attempt, level, message[:10_000]),
+            (job_id, attempt, clean_text(level), clean_text(message[:10_000])),
         )
 
     # ---- helpers -------------------------------------------------------------------------

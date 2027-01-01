@@ -211,6 +211,20 @@ def test_private_target_blocked_by_default(
     assert rec.requests == []
 
 
+def test_unstorable_response_from_an_endpoint_does_not_crash_the_worker(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, endpoint: Any
+) -> None:
+    """ISSUE-036: Python's JSON parser accepts NaN and 1e999; Postgres doesn't."""
+    url, rec = endpoint
+    rec.body = b'{"score": NaN, "big": 1e999, "text": "a\\u0000b"}'
+    worker.settings.allow_private_targets = True
+    jid = submit(db, "x", target_url=url)
+    run(worker, r, jid)
+    state, result, _ = job(db, jid)
+    assert state == "succeeded"
+    assert result == {"score": None, "big": None, "text": "a\ufffdb"}
+
+
 # ---- worker roles (ISSUE-021) --------------------------------------------------------------
 
 

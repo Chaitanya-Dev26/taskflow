@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from taskflow_worker.registry import Registry, TaskSpec, registry, task
-from taskflow_worker.runtime import to_jsonable
+from taskflow_worker.storable import to_jsonable
 
 
 def test_decorator_registers_and_returns_function() -> None:
