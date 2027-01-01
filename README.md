@@ -268,7 +268,8 @@ Worker options:
 - `--no-http-targets` is the command-line form of `WORKER_HTTP_TARGETS=false`.
 
 A worker that receives a job type it can't run hands it back for a capable worker. The job is
-dead-lettered only if no worker picks it up within `UNKNOWN_TYPE_GRACE_S` (10 minutes by default).
+dead-lettered only if no capable worker picks it up within `UNKNOWN_TYPE_GRACE_S` (10 minutes by
+default) of the first hand-back.
 
 ### Step 3b: Run jobs inside your own app (HTTP target mode)
 
@@ -391,7 +392,7 @@ Set through environment variables.
 | `RETRY_BASE_MS`, `RETRY_CAP_MS` | `1000`, `300000` | workers | Backoff curve |
 | `WORKER_QUEUES` | `high:6,default:3,low:1` | workers | Queues served and their weights |
 | `WORKER_HTTP_TARGETS` | `true` | workers | Whether this worker delivers HTTP-target jobs |
-| `UNKNOWN_TYPE_GRACE_S` | `600` | workers | How long an unhandled job type waits for a capable worker |
+| `UNKNOWN_TYPE_GRACE_S` | `600` | workers | How long a job waits for a capable worker after it is first handed back |
 | `CALLBACK_MAX_ATTEMPTS` | `10` | coordinator | Callback delivery attempts |
 
 The default for jobs without their own `max_attempts` (and no `@task` setting) is 3.

@@ -12,9 +12,11 @@ workers a job was dead-lettered even though a capable worker existed (ISSUE-019,
 A worker that claims a job it **cannot run** (no handler for the type, or an HTTP-target job when
 its `WORKER_HTTP_TARGETS` role is off) **releases** it: the claim is undone, the attempt counter is
 restored, and the job is re-queued through the outbox after a delay. The delay grows with how
-long the job has waited (1 s, rising to 5 s), and a hand-back doesn't count as useful work, so idle
-incapable workers keep backing off (ISSUE-024). Only if no worker runs the job within
-`UNKNOWN_TYPE_GRACE_S` (600 s by default) is it dead-lettered, with an error naming the job type.
+long the job has gone unhandled (1 s, rising to 5 s), and a hand-back doesn't count as useful work,
+so idle incapable workers keep backing off (ISSUE-024). Only if no worker runs the job within
+`UNKNOWN_TYPE_GRACE_S` (600 s by default) of the first hand-back is it dead-lettered, with an error
+naming the job type. The clock starts at the first hand-back (`jobs.unhandled_since`), not at
+creation, because a delayed job is old before any worker has seen it (ISSUE-035).
 
 ## Consequences
 - A job type is never dead-lettered just because the wrong worker picked it up first.

@@ -188,7 +188,7 @@ export function createJobsRepo(db: Db): JobsRepo {
       const { rowCount } = await db.query(
         `WITH upd AS (
            UPDATE jobs SET state = 'queued', run_at = now(), finished_at = NULL, worker_id = NULL,
-                           max_attempts = attempts + $2
+                           unhandled_since = NULL, max_attempts = attempts + $2
             WHERE id = $1 AND state IN ('dead', 'cancelled')
             RETURNING id, queue, run_at)
          INSERT INTO outbox (job_id, queue, target, run_at)
@@ -212,7 +212,7 @@ export function createJobsRepo(db: Db): JobsRepo {
             FOR UPDATE SKIP LOCKED),
          upd AS (
            UPDATE jobs j SET state = 'queued', run_at = now(), finished_at = NULL, worker_id = NULL,
-                             max_attempts = j.attempts + $4
+                             unhandled_since = NULL, max_attempts = j.attempts + $4
              FROM picked WHERE j.id = picked.id
            RETURNING j.id, j.queue, j.run_at)
          INSERT INTO outbox (job_id, queue, target, run_at)

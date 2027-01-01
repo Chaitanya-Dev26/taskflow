@@ -39,7 +39,7 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-032 | 7 | **Build bug:** the example shop's Docker image could no longer be built (`EINTEGRITY` on the SDK tarball) | ✅ resolved |
 | ISSUE-033 | 8 | All TaskFlow containers were stopped from outside (twice) during the README checks | 🔴 open (cause not yet found) |
 | ISSUE-034 | 8 | **Bug:** a healthy worker stayed marked `dead` after a freeze, so its longer jobs ran twice | ✅ resolved |
-| ISSUE-035 | 8 | **Bug:** delayed or old jobs are dead-lettered by the first worker that can't run them | 🔴 open |
+| ISSUE-035 | 8 | **Bug:** delayed or old jobs were dead-lettered by the first worker that couldn't run them | ✅ resolved |
 | ISSUE-036 | 8 | **Bug:** a result or error Postgres can't store (`NaN`, null character) crashes the worker | 🔴 open |
 | ISSUE-037 | 8 | **Bug:** a timeout that fires inside `ctx.log()` crashes the worker | 🔴 open |
 | ISSUE-038 | 8 | Each cancelled or duplicate id costs a worker up to 200 ms | 🔴 open |
@@ -410,10 +410,20 @@ Status: 🔴 open · ✅ resolved
   - Not yet run on the Docker stack.
 - **What remains (by design):** a job that was running *during* the freeze is still recovered and may run twice. That is the documented at-least-once case.
 
-## ISSUE-035 — delayed or old jobs are dead-lettered by the first worker that can't run them 🔴 open
+## ISSUE-035 — delayed or old jobs were dead-lettered by the first worker that couldn't run them ✅ (real reliability bug)
+- **Phase:** 8 (code review); the cause dates from the ISSUE-019 fix
 - **Symptom:** with mixed workers, a job created an hour ago and due now went straight to `dead` (`no worker handled job type … within 600s`) when a worker without the handler picked it up first. A fresh job was handed back correctly.
-- **Root cause:** the grace period (`UNKNOWN_TYPE_GRACE_S`) is measured from `created_at`. A long delay, a long backlog or a late retry has used it up before any worker sees the job.
-- **Plan:** measure from when the job first became available to workers, not from its creation.
+- **Also affected:** HTTP-target jobs picked up by `WORKER_HTTP_TARGETS=false` workers, late retries, and dead jobs retried or replayed by hand.
+- **Root cause:** the grace period (`UNKNOWN_TYPE_GRACE_S`) was measured from `created_at`. A long delay, a long backlog or a late retry had used it up before any worker saw the job.
+- **Fix:** a new column, `jobs.unhandled_since`, records when a worker first handed the job back, and the grace period runs from there. Later hand-backs keep the original time. It is cleared when a capable worker's attempt fails and is retried, when a lost attempt is recovered, and on a manual retry or replay.
+- **Upgrade note:** new workers need migration `1764720000000_unhandled_since.sql` first. Docker Compose already runs migrations before starting workers.
+- **Verified:**
+  - 3 new worker tests and 1 new server test; the reaper test and 2 existing grace-period tests were updated. pytest 69/69, vitest 94/94, tsc, ruff and mypy clean.
+  - Real API, coordinator and workers, grace period shortened to 4 s. A job delayed by 5 s and first seen by the wrong worker: before `dead`, after `succeeded` once the right worker started. A type nobody handles still ends `dead`.
+  - 10 dead jobs replayed with two wrong workers and one right one: before 8 succeeded and 2 died on first pickup; after 10 of 10 succeeded.
+  - The migration was run down and up again on a database holding jobs.
+  - Not yet run on the Docker stack.
+- **What remains (by design):** wrong workers can still win the race for a job several times in a row, so a grace period of only a few seconds can run out although a capable worker exists. This happened once in testing at 4 s; the default is 600 s.
 
 ## ISSUE-036 — a result or error Postgres can't store crashes the worker 🔴 open
 - **Symptom:** a handler returning `NaN`, or a result or error text containing a null character, stops the worker process. The job stays `running` until the reaper recovers it, then does the same to the next worker. An HTTP target can trigger it with its response.

@@ -441,4 +441,4 @@ Started: 2026-11-27 · **Not completed:** the open tasks below are planned but n
 | 8 | **ISSUE-001 decision** | Either keep the accepted risk (moderate advisory in the migration tool, no upstream fix) or force patched `glob`/`minimatch` with npm `overrides` and re-run all tests. | Your decision |
 
 **Issues this phase:** ISSUE-033 🔴 open (containers stopped during README checks). A code review on
-2026-12-30 added ISSUE-034 to ISSUE-043: ISSUE-034 ✅ fixed, 035–043 🔴 open.
+2026-12-30 added ISSUE-034 to ISSUE-043: ISSUE-034 and 035 ✅ fixed, 036–043 🔴 open.

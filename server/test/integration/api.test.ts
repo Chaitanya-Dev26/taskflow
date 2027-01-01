@@ -99,6 +99,19 @@ describe("retry + dead letter", () => {
     const q = await db.query(`SELECT DISTINCT max_attempts FROM jobs WHERE type = 'email'`);
     expect(q.rows).toEqual([{ max_attempts: 5 }]);
   });
+
+  it("gives retried and replayed jobs a fresh grace period for finding a capable worker (ISSUE-035)", async () => {
+    const one = await insertJob(db, { type: "shop_email", state: "dead", attempts: 1 });
+    await insertJob(db, { type: "shop_report", state: "dead", attempts: 1 });
+    await db.query(`UPDATE jobs SET unhandled_since = now() - interval '1 day'`);
+    await post(`/v1/jobs/${one}/retry`);
+    await post("/v1/dead-letter/replay", { type: "shop_report" });
+    const { rows } = await db.query(`SELECT state, unhandled_since FROM jobs`);
+    expect(rows).toEqual([
+      { state: "queued", unhandled_since: null },
+      { state: "queued", unhandled_since: null },
+    ]);
+  });
 });
 
 describe("GET /v1/workers", () => {

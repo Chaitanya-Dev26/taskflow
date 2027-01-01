@@ -47,12 +47,12 @@ class Settings(BaseModel):
     alive_ttl_s: int = 15
     signing_secret: str = "dev-signing-secret-change-me"
     allow_private_targets: bool = False
-    # A job whose type no worker in this fleet can handle is released back to the queue
-    # (another worker may have the handler). After this grace period it is dead-lettered.
     # Worker role (ISSUE-021): False = this worker runs only its Python handlers and hands
     # HTTP-target jobs back to workers that can reach the targets.
     http_targets: bool = True
     metrics_port: int = 9100  # 0 disables the /metrics endpoint
+    # A job this worker can't run is released back to the queue (another worker may have the
+    # handler). It is dead-lettered this long after the first hand-back if none has run it.
     unknown_type_grace_s: int = 600
     unknown_type_retry_ms: int = 1000
 

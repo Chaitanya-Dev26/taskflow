@@ -159,11 +159,55 @@ def test_unknown_job_type_is_dead_lettered_after_the_grace_period(
     worker: Worker, db: psycopg.Connection[Any], r: redis.Redis
 ) -> None:
     jid = insert_job(db, "nobody_handles_this")
-    db.execute("UPDATE jobs SET created_at = now() - interval '1 hour' WHERE id = %s", (jid,))
+    db.execute("UPDATE jobs SET unhandled_since = now() - interval '1 hour' WHERE id = %s", (jid,))
     r.lpush("tf:q:default", jid)
     worker.run_once()
     state, _, _, err = job(db, jid)
     assert state == "dead" and "no worker handled job type" in err
+
+
+def test_old_job_is_handed_back_the_first_time_a_worker_cannot_run_it(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis
+) -> None:
+    """ISSUE-035: a job delayed by an hour (or stuck in a long backlog) is old before any worker
+    sees it. Its age says nothing about whether a capable worker exists."""
+    jid = insert_job(db, "shop_email")
+    db.execute("UPDATE jobs SET created_at = now() - interval '1 hour' WHERE id = %s", (jid,))
+    r.lpush("tf:q:default", jid)
+    worker.run_once()
+    assert job(db, jid)[:2] == ("queued", 0)
+
+
+def test_grace_period_runs_from_the_first_hand_back(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis
+) -> None:
+    jid = insert_job(db, "shop_email")
+    r.lpush("tf:q:default", jid)
+    worker.run_once()
+    first = db.execute("SELECT unhandled_since FROM jobs WHERE id = %s", (jid,)).fetchone()
+    assert first is not None and first[0] is not None
+
+    db.execute("UPDATE jobs SET run_at = now() WHERE id = %s", (jid,))
+    r.lpush("tf:q:default", jid)
+    worker.run_once()  # a second hand-back must not restart the clock
+    assert db.execute("SELECT unhandled_since FROM jobs WHERE id = %s", (jid,)).fetchone() == first
+
+
+def test_running_on_a_capable_worker_resets_the_grace_period(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+) -> None:
+    """A capable worker exists, so a later retry must get a full grace period again."""
+
+    def boom(ctx: JobContext, payload: dict[str, Any]) -> None:
+        raise RuntimeError("try again")
+
+    add(registry, "shop_email", boom)
+    jid = insert_job(db, "shop_email", max_attempts=5)
+    db.execute("UPDATE jobs SET unhandled_since = now() - interval '9 min' WHERE id = %s", (jid,))
+    r.lpush("tf:q:default", jid)
+    worker.run_once()
+    row = db.execute("SELECT state, unhandled_since FROM jobs WHERE id = %s", (jid,)).fetchone()
+    assert row == ("retrying", None)
 
 
 def test_claim_fills_effective_defaults_into_the_row(

@@ -43,6 +43,7 @@ describe("Reaper", () => {
     await redis.lpush(keys.processing("w-dead"), unclaimed);
     const finished = await insertJob(db, { state: "succeeded", attempts: 1 });
     await redis.lpush(keys.processing("w-dead"), finished);
+    await db.query(`UPDATE jobs SET unhandled_since = now() - interval '1 day' WHERE id = $1`, [inFlight]);
 
     const [result] = await new Reaper(db, redis, logger).reapDeadWorkers();
 
@@ -52,9 +53,9 @@ describe("Reaper", () => {
       [unclaimed]: "restored",
       [finished]: "skipped",
     });
-    const states = await db.query(`SELECT id, state, worker_id FROM jobs`);
+    const states = await db.query(`SELECT id, state, worker_id, unhandled_since FROM jobs`);
     const byId = Object.fromEntries(states.rows.map((r) => [r.id, r]));
-    expect(byId[inFlight]).toMatchObject({ state: "retrying", worker_id: null });
+    expect(byId[inFlight]).toMatchObject({ state: "retrying", worker_id: null, unhandled_since: null });
     expect(byId[lastTry].state).toBe("dead");
     expect(byId[finished].state).toBe("succeeded");
 

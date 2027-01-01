@@ -79,7 +79,8 @@ class Store:
                       AND run_at <= now()
                 RETURNING id, type, queue, payload, attempts, max_attempts, timeout_s,
                           created_at, run_at, target_url, request_id,
-                          extract(epoch FROM now() - created_at)::float8 AS age_s,
+                          COALESCE(extract(epoch FROM now() - unhandled_since), 0)::float8
+                            AS unhandled_s,
                           extract(epoch FROM now() - run_at)::float8 AS wait_s""",
                 (worker_id, job_id),
             ).fetchone()
@@ -124,6 +125,7 @@ class Store:
 
         The attempt row is removed, the attempt counter restored, and the job re-enqueued
         through the outbox after `delay_ms`, so a worker that has the handler can take it.
+        The first hand-back starts the grace period (`unhandled_since`); later ones keep it.
         """
         with self.conn.transaction():
             row = self.conn.execute(
@@ -131,6 +133,7 @@ class Store:
                       SET attempts = attempts - 1,
                           state = CASE WHEN attempts - 1 = 0 THEN 'queued' ELSE 'retrying' END,
                           worker_id = NULL, started_at = NULL, last_error = %s,
+                          unhandled_since = COALESCE(unhandled_since, now()),
                           run_at = now() + make_interval(secs => %s / 1000.0)
                     WHERE id = %s AND attempts = %s AND state = 'running' AND worker_id = %s
                 RETURNING queue, run_at""",
@@ -206,11 +209,15 @@ class Store:
         duration_ms: int,
         delay_ms: int,
     ) -> bool:
-        """Record a failed attempt and re-queue the job after `delay_ms` (via the outbox)."""
+        """Record a failed attempt and re-queue the job after `delay_ms` (via the outbox).
+
+        This worker could run the job, so the grace period for unhandled jobs starts afresh.
+        """
         with self.conn.transaction():
             row = self.conn.execute(
                 """UPDATE jobs
                       SET state = 'retrying', last_error = %s, worker_id = NULL,
+                          unhandled_since = NULL,
                           run_at = now() + make_interval(secs => %s / 1000.0)
                     WHERE id = %s AND attempts = %s AND state = 'running'
                 RETURNING queue, run_at""",

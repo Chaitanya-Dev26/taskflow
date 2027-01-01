@@ -251,7 +251,7 @@ def test_http_job_dead_lettered_if_no_http_worker_within_grace(
 ) -> None:
     worker.settings.http_targets = False
     jid = submit(db, "make_invoice", target_url="http://127.0.0.1:9/x")
-    db.execute("UPDATE jobs SET created_at = now() - interval '1 hour' WHERE id = %s", (jid,))
+    db.execute("UPDATE jobs SET unhandled_since = now() - interval '1 hour' WHERE id = %s", (jid,))
     run(worker, r, jid)
     state, _, err = job(db, jid)
     assert state == "dead" and "no worker handled HTTP-target job" in err

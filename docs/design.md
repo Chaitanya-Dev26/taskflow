@@ -153,7 +153,7 @@ leader observable (`tf_coordinator_is_leader`).
 | Leader coordinator dies | Its advisory lock is released with its connection | Standby takes the lock within ~2 s |
 | API restarted during submissions | Client sees an error or timeout | Client retries with the same idempotency key: no loss, no duplicate |
 | Duplicate ids in Redis | Conditional claim | Duplicate skipped |
-| Job type no running worker can handle | Every worker hands it back | Retried with a hand-back delay growing from 1 s to 5 s; `dead` with a clear error after `UNKNOWN_TYPE_GRACE_S` (600 s) |
+| Job type no running worker can handle | Every worker hands it back | Retried with a hand-back delay growing from 1 s to 5 s; `dead` with a clear error `UNKNOWN_TYPE_GRACE_S` (600 s) after the first hand-back |
 | Handler hangs | `SIGALRM` timeout | Attempt `timed_out`, retried like a failure |
 | HTTP target slow or failing | Timeout / status code | 429, 5xx and network errors retry; other 4xx are permanent |
 

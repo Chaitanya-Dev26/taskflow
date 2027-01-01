@@ -121,7 +121,7 @@ export class Reaper {
         const error = `worker ${workerId} lost (${reason})`;
         await tx.query(
           `UPDATE jobs
-              SET state = $2, last_error = $3, run_at = now(), worker_id = NULL,
+              SET state = $2, last_error = $3, run_at = now(), worker_id = NULL, unhandled_since = NULL,
                   finished_at = CASE WHEN $2 = 'dead' THEN now() ELSE NULL END
             WHERE id = $1`,
           [jobId, outOfAttempts ? "dead" : "retrying", error],

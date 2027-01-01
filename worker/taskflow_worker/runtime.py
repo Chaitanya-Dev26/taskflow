@@ -249,24 +249,25 @@ class Worker:
             log.warning("job finished but was re-assigned meanwhile; result discarded")
         return True
 
-    def release_delay_ms(self, age_s: float) -> int:
-        """Hand-back delay grows with how long the job has waited: 1 s, rising to 5 s,
+    def release_delay_ms(self, unhandled_s: float) -> int:
+        """Hand-back delay grows with how long no worker could run the job: 1 s, rising to 5 s,
         to limit churn when few workers can run a job type (ISSUE-024)."""
         base = self.settings.unknown_type_retry_ms
-        return int(min(5000, base + age_s * 1000 / 20))
+        return int(min(5000, base + unhandled_s * 1000 / 20))
 
     def _handle_unknown_type(self, job: JobRow, log: Any) -> None:
         """Mixed fleets (ISSUE-019, ISSUE-021): another worker may be able to run this job
         (it has the handler, or does HTTP dispatch). Release instead of failing, unless no
-        worker has picked it up within the grace period."""
+        capable worker has turned up within the grace period, which starts at the first
+        hand-back (ISSUE-035)."""
         if self._is_http_job(job):
             what = "HTTP-target job"
             reason = f"worker {self.id} does not run HTTP-target jobs (http_targets off)"
         else:
             what = f"job type {job['type']!r}"
             reason = f"no handler for job type {job['type']!r} on worker {self.id}"
-        if job["age_s"] < self.settings.unknown_type_grace_s:
-            self.store.release(job, self.id, self.release_delay_ms(job["age_s"]), reason)
+        if job["unhandled_s"] < self.settings.unknown_type_grace_s:
+            self.store.release(job, self.id, self.release_delay_ms(job["unhandled_s"]), reason)
             JOBS.labels(type=job["type"], outcome="released").inc()
             log.info("cannot run here; released for another worker", reason=reason)
             return
