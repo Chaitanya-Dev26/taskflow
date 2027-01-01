@@ -1,0 +1,207 @@
+@import "tailwindcss";
+
+/* Black, white and greys only. Fill, outline and hatching carry meaning, never hue:
+   solid = done, outline = in progress, hatched = lost. */
+:root {
+  color-scheme: dark;
+  --background: #000;
+  --foreground: #fafafa;
+  --card: #090909;
+  --raised: #101010;
+  --muted: #181818;
+  --muted-foreground: #a3a3a3;
+  --subtle: #858585;
+  --border: #1e1e1e;
+  --border-strong: #363636;
+  --code: #b8b8b8;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-raised: var(--raised);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle: var(--subtle);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-code: var(--code);
+  --font-sans: var(--font-inter);
+  --font-display: var(--font-host);
+  --font-mono: var(--font-geist-mono);
+}
+
+*,
+::before,
+::after {
+  border-color: var(--border);
+}
+
+html {
+  scroll-padding-top: 6rem;
+}
+/* The phone menu covers the page, so the page behind it stays still. */
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.008em;
+  overflow-x: clip;
+}
+
+::selection {
+  background: var(--foreground);
+  color: var(--background);
+}
+
+:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 3px;
+}
+
+/* ---- Type ---- */
+
+@utility headline {
+  font-family: var(--font-host);
+  font-weight: 420;
+  line-height: 1;
+  letter-spacing: -0.044em;
+  word-spacing: -0.05em;
+}
+@utility title {
+  font-family: var(--font-host);
+  font-weight: 400;
+  line-height: 1.08;
+  letter-spacing: -0.04em;
+  word-spacing: -0.04em;
+}
+@utility label {
+  font-family: var(--font-geist-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* A headline lit from above. */
+.shine {
+  background: linear-gradient(180deg, #fff 30%, #9a9a9a 115%);
+  background-clip: text;
+  color: transparent;
+  padding-bottom: 0.12em;
+}
+
+/* ---- Surfaces ---- */
+
+/* A dark key with light on its top edge. The chosen one is lit. */
+.key {
+  border: 1px solid var(--border);
+  background: linear-gradient(180deg, #121212, #070707);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+.key:hover {
+  border-color: var(--border-strong);
+}
+.key-on,
+.key-on:hover {
+  border-color: #6b6b6b;
+  background: radial-gradient(120% 90% at 50% 0%, #3a3a3a, #101010 75%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 10px 40px -12px rgb(255 255 255 / 0.28);
+}
+
+.hatch {
+  background-image: repeating-linear-gradient(135deg, var(--border-strong) 0 1px, transparent 1px 6px);
+}
+
+/* A point of light that travels around a box: a big turning wheel, seen only through the border.
+   Turning is done by the graphics chip, so it costs next to nothing. */
+.lit-edge {
+  display: none;
+  position: absolute;
+  inset: -1px;
+  overflow: hidden;
+  padding: 1px;
+  border-radius: inherit;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+/* Browsers that can't cut out the middle do without it. */
+@supports (mask-composite: exclude) {
+  .lit-edge { display: block; }
+}
+.lit-edge::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 150%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  background: conic-gradient(transparent 0 72%, rgb(255 255 255 / 0.75) 86%, transparent 100%);
+}
+
+/* The edge of a planet with the sun behind it. */
+.horizon {
+  border-radius: 50%;
+  background: var(--background);
+  box-shadow: 0 -1px 0 rgb(255 255 255 / 0.5), 0 -14px 50px rgb(255 255 255 / 0.16), 0 -50px 160px rgb(255 255 255 / 0.13);
+}
+
+/* ---- Motion ---- */
+
+@keyframes appear {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(28px); }
+}
+@keyframes enter {
+  from { opacity: 0; transform: translateY(48px); }
+}
+@keyframes turn {
+  to { rotate: 360deg; }
+}
+@keyframes fall {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(700%); }
+}
+@keyframes drift {
+  to { transform: translateX(-50%); }
+}
+@keyframes flow {
+  to { stroke-dashoffset: -16; }
+}
+@keyframes jolt {
+  20% { transform: translateX(-4px); }
+  45% { transform: translateX(4px); }
+  70% { transform: translateX(-2px); }
+}
+
+/* Motion is an extra: without it, everything is already in its final place. */
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+  .appear { animation: appear 0.35s ease-out; }
+  .rise { animation: rise 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+  .jolt { animation: jolt 0.35s ease-out; }
+  .drift { animation: drift 48s linear infinite; }
+  .flow { animation: flow 0.9s linear infinite; }
+  .fall { animation: fall var(--speed) linear var(--delay) infinite; }
+  .lit-edge::before { animation: turn 9s linear infinite; }
+
+  @supports (animation-timeline: view()) {
+    .enter {
+      animation: enter linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 55%;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fall { display: none; }
+}

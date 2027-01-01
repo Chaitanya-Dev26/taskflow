@@ -1,0 +1,119 @@
+/* The map of the "break it" demo. Jobs are drawn on top of the places and glide from one to the
+   next, so the places and the jobs share the numbers below. Narrow screens stack the places. */
+.stage {
+  container-type: inline-size;
+}
+
+.map {
+  position: relative;
+  height: 35.25rem;
+  --edge: 1rem;
+  --chip: 2.75rem;
+  --full: calc(100cqw - 2 * var(--edge));
+
+  --postgres-x: var(--edge);
+  --postgres-y: 3.75rem;
+  --postgres-w: var(--full);
+  --postgres-h: 9.5rem;
+
+  --coordinators-x: var(--edge);
+  --coordinators-y: 14.5rem;
+  --coordinators-w: var(--full);
+  --coordinators-h: 3rem;
+
+  --redis-x: var(--edge);
+  --redis-y: 21.5rem;
+  --redis-w: var(--full);
+  --redis-h: 3rem;
+
+  --workers-x: var(--edge);
+  --workers-y: 28.25rem;
+  --workers-w: var(--full);
+  --workers-h: 6rem;
+}
+
+.place {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--w);
+  height: var(--h);
+}
+.place-postgres { --x: var(--postgres-x); --y: var(--postgres-y); --w: var(--postgres-w); --h: var(--postgres-h); }
+.place-coordinators { --x: var(--coordinators-x); --y: var(--coordinators-y); --w: var(--coordinators-w); --h: var(--coordinators-h); }
+.place-redis { --x: var(--redis-x); --y: var(--redis-y); --w: var(--redis-w); --h: var(--redis-h); }
+.place-workers { --x: var(--workers-x); --y: var(--workers-y); --w: var(--workers-w); --h: var(--workers-h); }
+
+/* --i is the job's place in the table, in the line, or the number of its worker. */
+.job {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--chip);
+  height: 1.75rem;
+  translate: var(--x) var(--y);
+}
+.job-in-postgres {
+  --x: calc(var(--postgres-x) + 0.5rem + var(--column) * var(--postgres-w) / 2);
+  --y: calc(var(--postgres-y) + 0.5rem + var(--line) * 2.25rem);
+}
+.job-in-redis {
+  --x: calc(var(--redis-x) + (var(--i) + 0.5) * var(--redis-w) / 6 - var(--chip) / 2);
+  --y: calc(var(--redis-y) + 0.625rem);
+}
+.job-on-worker {
+  --x: calc(var(--workers-x) + 0.75rem + var(--i) * (var(--workers-w) + 0.5rem) / 3);
+  --y: calc(var(--workers-y) + 2.25rem);
+}
+
+@container (width >= 56rem) {
+  .map {
+    height: 25.5rem;
+    --edge: 1.75rem;
+    --chip: 3.25rem;
+
+    --postgres-y: 5.25rem;
+    --postgres-w: calc(31cqw - var(--edge));
+    --postgres-h: 18.5rem;
+
+    --coordinators-x: calc(41.5cqw - 4.75rem);
+    --coordinators-y: 9rem;
+    --coordinators-w: 9.5rem;
+    --coordinators-h: 11rem;
+
+    --redis-x: 52cqw;
+    --redis-y: 5.25rem;
+    --redis-w: 15cqw;
+    --redis-h: 18.5rem;
+
+    --workers-x: 76cqw;
+    --workers-y: 5.25rem;
+    --workers-w: calc(24cqw - var(--edge));
+    --workers-h: 18.5rem;
+  }
+  .job-in-postgres {
+    --x: calc(var(--postgres-x) + 0.5rem);
+    --y: calc(var(--postgres-y) + 0.5rem + var(--i) * 2.25rem);
+  }
+  .job-in-redis {
+    --x: calc(var(--redis-x) + (var(--redis-w) - var(--chip)) / 2);
+    --y: calc(var(--redis-y) + 0.875rem + var(--i) * 3rem);
+  }
+  .job-on-worker {
+    --x: calc(var(--workers-x) + 1rem);
+    --y: calc(var(--workers-y) + 2.25rem + var(--i) * (var(--workers-h) + 0.75rem) / 3);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .job {
+    transition: translate 0.6s cubic-bezier(0.5, 0, 0.15, 1), opacity 0.25s, background-color 0.3s, color 0.3s, border-color 0.3s;
+  }
+  /* A job wiped from Redis disappears there. It comes back from PostgreSQL. */
+  .job-gone {
+    transition: translate 0s 0.3s, opacity 0.25s;
+  }
+}
+.job-gone {
+  opacity: 0;
+}
