@@ -233,14 +233,15 @@ class Worker:
             RUN_SECONDS.labels(type=job["type"]).observe(elapsed_ms() / 1000)
             JOBS.labels(type=job["type"], outcome="dead").inc()
             error = error_text(exc)
-            ctx.log(traceback.format_exc(limit=20), level="error")
+            self._log_error(job, ctx, error)
             self.store.fail_permanently(job, self.id, error, "failed", elapsed_ms())
             log.warning("job failed permanently", error=error)
             return
         except Exception as exc:  # noqa: BLE001 - handler errors are data, not crashes
             RUN_SECONDS.labels(type=job["type"]).observe(elapsed_ms() / 1000)
-            ctx.log(traceback.format_exc(limit=20), level="error")
-            self._on_failure(job, ctx, error_text(exc), "failed", elapsed_ms(), log)
+            error = error_text(exc)
+            self._log_error(job, ctx, error)
+            self._on_failure(job, ctx, error, "failed", elapsed_ms(), log)
             return
 
         duration_ms = elapsed_ms()
@@ -250,6 +251,11 @@ class Worker:
             log.info("job succeeded", duration_ms=duration_ms)
         else:
             log.warning("job finished but was re-assigned meanwhile; result discarded")
+
+    def _log_error(self, job: JobRow, ctx: JobContext, error: str) -> None:
+        """A traceback shows where a Python handler failed. When an app was called over HTTP, it
+        would only show this worker's own code, so the log gets the app's answer instead."""
+        ctx.log(error if self._is_http_job(job) else traceback.format_exc(limit=20), level="error")
 
     def release_delay_ms(self, unhandled_s: float) -> int:
         """Hand-back delay grows with how long no worker could run the job: 1 s, rising to 5 s,
