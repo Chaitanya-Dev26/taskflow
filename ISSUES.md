@@ -5,7 +5,7 @@ Status: 🔴 open · ✅ resolved
 
 | ID | Phase | Title | Status |
 |---|---|---|---|
-| ISSUE-001 | 1 | `npm audit`: moderate ReDoS advisory in node-pg-migrate's `glob`/`minimatch` | ✅ resolved (accepted risk, re-check in Phase 7) |
+| ISSUE-001 | 1 | `npm audit`: moderate ReDoS advisory in node-pg-migrate's `glob`/`minimatch` | ✅ resolved (patched 2027-01-01) |
 | ISSUE-002 | 1 | Scaffolding script failed to write `server/src/api/routes/jobs.ts` | ✅ resolved |
 | ISSUE-003 | 1 | Worker lint/type findings (import order, line length, redundant cast) | ✅ resolved |
 | ISSUE-004 | 2 | Lint `SIM105` on a test that deliberately mimics a sloppy handler | ✅ resolved |
@@ -398,7 +398,8 @@ Status: 🔴 open · ✅ resolved
 > ISSUE-034 to ISSUE-044 were found in a full code review on 2026-12-30 and fixed by 2027-01-01.
 >
 > - Each was reproduced first, then fixed with tests that fail on the old code (ISSUE-043's reproduction is a load test), then compared old against new with real processes.
-> - Everything ran on a throwaway Postgres 14 and an in-memory Redis stand-in, **without Docker**. The Docker stack, the chaos suite and CI have not run on these changes yet.
+> - Everything ran on a throwaway Postgres 14 and an in-memory Redis stand-in, **without Docker**.
+> - On 2027-01-01 the branch was pushed and [CI ran on it](https://github.com/Chaitanya-Dev26/taskflow/actions/runs/53134409380): all 6 jobs green, including the full Docker stack, the smoke test and the chaos suite (5/5).
 > - Final state: pytest 95/95, vitest 118/118, tsc, ruff and mypy clean.
 > - Problems with the test setup itself are listed [at the end](#problems-with-the-test-setup-while-fixing-issue-034-to-issue-044).
 
