@@ -27,6 +27,11 @@ describe("SSRF guard", () => {
     ["127.0.0.1", true], ["10.1.2.3", true], ["172.20.0.5", true], ["192.168.1.1", true],
     ["169.254.169.254", true], ["100.64.0.1", true], ["::1", true], ["::ffff:10.0.0.1", true],
     ["fd00::1", true], ["0.0.0.0", true], ["8.8.8.8", false], ["2606:4700:4700::1111", false],
+    ["::ffff:7f00:1", true], ["::ffff:808:808", false],
+    // IPv4 addresses embedded in IPv6 ones (ISSUE-044): NAT64, 6to4, Teredo, IPv4-compatible
+    ["64:ff9b::7f00:1", true], ["64:ff9b::a9fe:a9fe", true], ["64:ff9b:1::a00:1", true],
+    ["2002:7f00:1::", true], ["2001:0:7f00:1::", true], ["::7f00:1", true],
+    ["64:ff9b::808:808", false], // a public address on a NAT64 network
   ])("%s blocked=%s", (ip, blocked) => {
     expect(isBlockedAddress(ip)).toBe(blocked);
   });

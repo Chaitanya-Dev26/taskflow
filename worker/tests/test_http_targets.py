@@ -51,6 +51,15 @@ def test_signature_rejects_tampering_replay_and_garbage() -> None:
         ("0.0.0.0", True),
         ("8.8.8.8", False),
         ("2606:4700:4700::1111", False),
+        ("::ffff:7f00:1", True),
+        ("::ffff:808:808", False),
+        # IPv4 addresses embedded in IPv6 ones (ISSUE-044): NAT64, 6to4, Teredo, IPv4-compatible
+        ("64:ff9b::7f00:1", True),
+        ("64:ff9b::a9fe:a9fe", True),
+        ("64:ff9b:1::a00:1", True),
+        ("2002:7f00:1::", True),
+        ("2001:0:7f00:1::", True),
+        ("::7f00:1", True),
     ],
 )
 def test_ssrf_address_classification(ip: str, blocked: bool) -> None:
