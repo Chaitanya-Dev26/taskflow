@@ -7,19 +7,12 @@ and you can mix them.
 For every route and configuration variable, see the [reference](reference.md).
 
 ```mermaid
-flowchart LR
-    subgraph yours["Your system"]
-        app["Your app<br/>(any language)"]
-        h["Your Python handlers<br/>(optional)"]
-    end
-    subgraph tf["TaskFlow"]
-        api["API"]
-        w["Workers"]
-    end
-    app -->|"1. submit jobs (REST / SDK)"| api
-    w -->|"2a. Python worker mode:<br/>runs your @task functions"| h
-    w -->|"2b. HTTP target mode:<br/>signed POST to your endpoint"| app
-    api -.->|"3. results: poll, or signed callback"| app
+flowchart TB
+    app["Your app<br/>(any language)"] -->|"1. submit jobs<br/>(REST / SDK)"| api["TaskFlow API"]
+    api --> w["TaskFlow workers"]
+    w -->|"2a. Python worker mode:<br/>runs your @task functions"| h["Your Python handlers<br/>(optional)"]
+    w -->|"2b. HTTP target mode:<br/>signed POST"| app
+    api -.->|"3. results: poll,<br/>or signed callback"| app
 ```
 
 | | **Python worker mode** | **HTTP target mode** |

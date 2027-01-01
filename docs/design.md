@@ -19,6 +19,19 @@ where its limits are. The reasoning behind the main choices is in the
 
 ## 2. Components
 
+```mermaid
+flowchart TB
+    app["Your app<br/>(REST / SDK)"] -->|"POST /v1/jobs"| api["API<br/>Node.js"]
+    dash["Dashboard<br/>Next.js"] --> api
+    api -->|"1 transaction:<br/>job + outbox row"| pg[("PostgreSQL<br/>source of truth")]
+    pg -->|"LISTEN/NOTIFY"| coord["Coordinator ×2<br/>leader + standby"]
+    coord -->|"outbox relay, delays,<br/>cron, reaper"| redis[("Redis<br/>fast queues")]
+    redis -->|"Lua dequeue"| worker["Workers ×N<br/>Python"]
+    worker -->|"claim + result"| pg
+    worker -.->|"HTTP target mode<br/>(signed POST)"| app
+    coord -.->|"result callback<br/>(signed POST)"| app
+```
+
 | Component | Language | Role |
 |---|---|---|
 | **API** | Node.js / TypeScript | REST endpoints under `/v1`; validates input (Zod); writes jobs + outbox rows; serves `/metrics`, `/healthz`, `/readyz`. Stateless: run as many as needed. |

@@ -135,16 +135,15 @@ SDKs, checking signatures, result callbacks and cron schedules.
 ## How it works
 
 ```mermaid
-flowchart LR
-    app["Your app<br/>(REST / SDK)"] -->|"POST /v1/jobs"| api["API<br/>Node.js"]
-    api -->|"1 transaction:<br/>job + outbox row"| pg[("PostgreSQL<br/>source of truth")]
-    pg -->|"LISTEN/NOTIFY"| coord["Coordinator ×2<br/>leader + standby"]
-    coord -->|"outbox relay, delays,<br/>cron, reaper"| redis[("Redis<br/>fast queues")]
-    redis -->|"Lua dequeue"| worker["Python workers ×N"]
-    worker -->|"claim + result"| pg
-    worker -.->|"HTTP target mode<br/>(signed POST)"| app
-    coord -.->|"result callback<br/>(signed POST)"| app
-    dash["Next.js dashboard"] --> api
+flowchart TB
+    app["Your app"] -->|"1. submit a job"| api["API"]
+    dash["Dashboard"] --> api
+    api -->|"1. save it"| pg[("PostgreSQL<br/>every job's state")]
+    pg -->|"2. new jobs"| coord["Coordinator<br/>+ standby"]
+    coord -->|"2. queue them"| redis[("Redis<br/>waiting lines")]
+    redis -->|"3. next job"| worker["Workers"]
+    worker -->|"3. claim, 4. save result"| pg
+    worker -.->|"4. or call your app"| app
 ```
 
 **The one rule: PostgreSQL decides, Redis only speeds things up.** Every job's state lives in
@@ -168,13 +167,13 @@ Reliability is tested, not assumed. On every CI run, a [chaos test suite](chaos/
 the running system on purpose and then checks that no job was lost, that no delayed job ran early, and
 that a job ran twice only if an attempt was lost.
 
-| What goes wrong | What TaskFlow does | In the chaos suite |
-|---|---|:---:|
-| A worker is killed in the middle of a job | Notices the missing heartbeat and runs the job again, typically within 10–20 s | ✅ |
-| Redis is wiped and restarted | Rebuilds every queue from PostgreSQL | ✅ |
-| The leading coordinator dies | The standby takes over | ✅ |
-| The API restarts while apps submit jobs | Clients retry with the same idempotency key: nothing lost, nothing doubled | ✅ |
-| All of the above at once | Every job still finishes | ✅ |
+| What goes wrong | What TaskFlow does | Tested by |
+|---|---|---|
+| A worker is killed in the middle of a job | Notices the missing heartbeat and runs the job again, typically within 10–20 s | chaos suite |
+| Redis is wiped and restarted | Rebuilds every queue from PostgreSQL | chaos suite |
+| The leading coordinator dies | The standby takes over | chaos suite |
+| The API restarts while apps submit jobs | Clients retry with the same idempotency key: nothing lost, nothing doubled | chaos suite |
+| All of the above at once | Every job still finishes | chaos suite |
 | A worker freezes, then wakes up | Recovers its job and accepts the worker again | worker tests |
 | The database is unreachable for a while | Reconnects, then picks up what it missed | integration tests |
 
