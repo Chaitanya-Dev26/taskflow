@@ -51,6 +51,7 @@ export class Scheduler {
           payload: s.payload,
           maxAttempts: s.max_attempts,
           timeoutS: s.timeout_s,
+          targetUrl: s.target_url,
           scheduleId: s.id,
           idempotencyKey: `sched:${s.id}:${fireTime.toISOString()}`,
         });

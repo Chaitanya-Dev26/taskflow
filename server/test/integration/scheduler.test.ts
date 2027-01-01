@@ -46,6 +46,13 @@ describe("Scheduler", () => {
     expect((await db.query(`SELECT count(*)::int AS n FROM outbox`)).rows[0].n).toBe(1);
   });
 
+  it("sends the job to the schedule's address, for apps that receive jobs over HTTP", async () => {
+    const id = await schedule("*/5 * * * *", "-1 second");
+    await db.query("UPDATE schedules SET target_url = 'https://shop.example/api/taskflow' WHERE id = $1", [id]);
+    await new Scheduler(db, logger).fireDue();
+    expect((await db.query("SELECT target_url FROM jobs")).rows).toEqual([{ target_url: "https://shop.example/api/taskflow" }]);
+  });
+
   it("ignores schedules that are not due or disabled", async () => {
     await schedule("*/5 * * * *", "1 hour");
     await schedule("*/5 * * * *", "-1 minute", false);

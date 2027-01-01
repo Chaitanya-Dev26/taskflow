@@ -52,11 +52,14 @@ function fakeRepo(): JobsRepo & { created: NewJob[] } {
     async list() {
       return { items: [...rows.values()], nextCursor: null };
     },
+    async count() {
+      return rows.size;
+    },
     async retry() {
       return { ok: false, reason: "not_found" };
     },
     async replayDead() {
-      return 0;
+      return [];
     },
     async listWorkers() {
       return [];
@@ -64,7 +67,7 @@ function fakeRepo(): JobsRepo & { created: NewJob[] } {
   };
 }
 
-function app(repo = fakeRepo()) {
+function app(repo = fakeRepo(), logger = createLogger("test", "silent")) {
   const app = createApp({
     jobs: repo,
     schedules: {} as SchedulesRepo,
@@ -72,7 +75,7 @@ function app(repo = fakeRepo()) {
     targets: {} as TargetsRepo,
     db: {} as Db,
     apiKey: KEY,
-    logger: createLogger("test", "silent"),
+    logger,
   });
   return { repo, http: request(app) };
 }
@@ -89,9 +92,28 @@ describe("auth", () => {
     expect(res.status).toBe(401);
   });
 
+  it("accepts the key as a bearer token, which some AI agents need", async () => {
+    const { http } = app();
+    expect((await http.get("/v1/jobs").set("authorization", `Bearer ${KEY}`)).status).toBe(200);
+    for (const wrong of ["Bearer test-key-999", `Basic ${KEY}`, "Bearer"]) {
+      const res = await http.get("/v1/jobs").set("authorization", wrong);
+      expect([res.status, res.headers["www-authenticate"]]).toEqual([401, "Bearer"]);
+    }
+  });
+
   it("leaves health endpoints public", async () => {
     const res = await app().http.get("/healthz");
     expect(res.status).toBe(200);
+  });
+});
+
+describe("logs", () => {
+  it("never contain the API key", async () => {
+    const lines: string[] = [];
+    const { http } = app(fakeRepo(), createLogger("test", "info", { write: (line) => void lines.push(line) }));
+    await http.post("/v1/jobs").set("x-api-key", KEY).set("authorization", "Bearer s3cret").send({ type: "noop" });
+    expect(lines.join("")).toContain("/v1/jobs");
+    expect(lines.join("")).not.toMatch(new RegExp(`${KEY}|s3cret`));
   });
 });
 

@@ -19,9 +19,9 @@ and receive calls from TaskFlow, a startup hook, and one Python worker file.
 ```bash
 # from the repo root
 docker compose --profile example up -d --build --scale worker=2
-open http://localhost:3200     # the shop
-open http://localhost:3100     # the TaskFlow dashboard
-./scripts/e2e_shop.sh          # automated end-to-end check
+open http://localhost:3200               # the shop
+open http://localhost:3100/dashboard     # the TaskFlow dashboard
+./scripts/e2e_shop.sh                    # automated end-to-end check
 ```
 
 The shop's worker runs with `WORKER_HTTP_TARGETS=false` (a **worker role**): it runs only the

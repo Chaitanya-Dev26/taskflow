@@ -40,6 +40,7 @@ flowchart TB
 | **PostgreSQL** | | Source of truth for jobs, attempts, logs, schedules, targets, workers and the outbox. |
 | **Redis** | | Ready lists, the delayed set, per-worker processing lists, heartbeats. Disposable: rebuilt from Postgres. |
 | **Dashboard** | Next.js | Operator UI; talks to the API through server-side route handlers, so the API key never reaches the browser. |
+| **Website** | Next.js, nginx | The front page. nginx serves it as plain files and passes `/dashboard` on to the dashboard. |
 
 ## 3. Data model
 
@@ -177,7 +178,9 @@ scripts, except the damaged-AOF repair, which was verified by hand ([ISSUE-028](
 
 ## 8. Security
 
-- **API authentication:** a single API key (`X-API-Key`), compared in constant time.
+- **API authentication:** a single API key (`X-API-Key` or `Authorization: Bearer`), compared in constant time.
+- **AI agents:** `/mcp` needs the same key. Tools that change something are marked as such, each change is logged
+  without the job's data, and `MCP_READ_ONLY=true` removes these tools.
 - **Signed delivery:** HTTP-target dispatches and result callbacks carry
   `X-TaskFlow-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "t.body")>`. Registered targets have
   their own secret (shown once, rotatable); ad-hoc `target_url`s and callbacks use

@@ -1,0 +1,171 @@
+@import "tailwindcss";
+
+/* Black, white and greys only. Fill, outline and hatching carry meaning, never hue:
+   solid = done, outline = in progress, hatched = lost. */
+:root {
+  color-scheme: dark;
+  --background: #000;
+  --foreground: #fafafa;
+  --card: #0a0a0a;
+  --raised: #111;
+  --muted: #191919;
+  --muted-foreground: #a3a3a3;
+  --subtle: #858585;
+  --border: #202020;
+  --border-strong: #373737;
+  --code: #b8b8b8;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-raised: var(--raised);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle: var(--subtle);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-code: var(--code);
+  --font-sans: var(--font-inter);
+  --font-display: var(--font-host);
+  --font-mono: var(--font-geist-mono);
+}
+
+/* In a layer, so that the border colours of single elements win over it. */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+}
+
+/* The phone menu covers the page, so the page behind it stays still. */
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.008em;
+  overflow-x: clip;
+}
+
+::selection {
+  background: var(--foreground);
+  color: var(--background);
+}
+
+:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 3px;
+}
+
+/* ---- Type ---- */
+
+@utility headline {
+  font-family: var(--font-host);
+  font-weight: 430;
+  line-height: 0.98;
+  letter-spacing: -0.05em;
+  word-spacing: -0.04em;
+}
+/* Titles and the sentence after them share one size: white says it, grey explains it. */
+@utility heading {
+  font-family: var(--font-host);
+  font-size: var(--heading-size, clamp(1.75rem, 1.2rem + 2vw, 2.75rem));
+  font-weight: 430;
+  line-height: 1.13;
+  letter-spacing: -0.036em;
+  word-spacing: -0.02em;
+  text-wrap: balance;
+}
+@utility label {
+  font-family: var(--font-geist-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* ---- Surfaces ---- */
+
+/* A dark key with light on its top edge. */
+.key {
+  border: 1px solid var(--border);
+  background: linear-gradient(180deg, #131313, #080808);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+.key:hover {
+  border-color: var(--border-strong);
+}
+
+.hatch {
+  background-image: repeating-linear-gradient(135deg, var(--border-strong) 0 1px, transparent 1px 6px);
+}
+
+/* The grid of small squares behind the page. Every square is a place where a job can run.
+   job-field.tsx lights them up, so both share the 14 px step and the 4 px square. */
+.cells {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M5 5h4v4H5z' fill='%23fff' fill-opacity='.08'/%3E%3C/svg%3E");
+}
+
+.cells-lit {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M5 5h4v4H5z' fill='%23fff' fill-opacity='.34'/%3E%3C/svg%3E");
+}
+
+/* The squares are much smaller on a phone, so they need more light to be seen. */
+@media (width < 48rem) {
+  .cells-lit {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M5 5h4v4H5z' fill='%23fff' fill-opacity='.75'/%3E%3C/svg%3E");
+  }
+}
+
+/* Paper for drawings: a fine dot every 20 px. */
+.dots {
+  background-image: radial-gradient(#262626 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* ---- Motion ---- */
+
+@keyframes appear {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(24px); }
+}
+@keyframes stream {
+  from { transform: translateX(-50%); }
+}
+@keyframes flow {
+  to { stroke-dashoffset: -16; }
+}
+@keyframes jolt {
+  20% { transform: translateX(-4px); }
+  45% { transform: translateX(4px); }
+  70% { transform: translateX(-2px); }
+}
+@keyframes travel {
+  from { translate: var(--from); }
+}
+@keyframes grow {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+
+/* Motion is an extra: without it, everything is already in its final place. */
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+  .appear { animation: appear 0.35s ease-out; }
+  .rise { animation: rise 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+  .jolt { animation: jolt 0.35s ease-out; }
+  .flow { animation: flow 0.9s linear infinite; }
+  .stream { animation: stream var(--speed) linear infinite; }
+  .travel { animation: travel 1s cubic-bezier(0.4, 0, 0.6, 1) both; }
+  .bar { animation: grow 0.5s cubic-bezier(0.3, 0.7, 0.2, 1) backwards; }
+}

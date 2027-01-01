@@ -12,6 +12,7 @@ import json
 import urllib.error
 import urllib.request
 from typing import Any
+from urllib.parse import urlsplit
 
 from .context import JobContext
 from .errors import PermanentError
@@ -32,6 +33,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _opener = urllib.request.build_opener(_NoRedirect)
+
+
+def printable(url: str) -> str:
+    """The address for logs and errors, without its login and query, which may hold a secret."""
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
 
 
 def dispatch(
@@ -66,7 +73,8 @@ def dispatch(
             SIGNATURE_HEADER: signature_header(secret, body),
         },
     )
-    ctx.log(f"POST {url} (attempt {ctx.attempt})")
+    address = printable(url)
+    ctx.log(f"POST {address} (attempt {ctx.attempt})")
     try:
         with _opener.open(req, timeout=timeout_s) as resp:
             status, raw = resp.status, resp.read(1_000_000)
@@ -74,7 +82,7 @@ def dispatch(
         status, raw = exc.code, exc.read(2000)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         HTTP_DISPATCH.labels(status_class="error").inc()
-        raise RetryableHttpError(f"request to {url} failed: {exc}") from exc
+        raise RetryableHttpError(f"request to {address} failed: {exc}") from exc
     HTTP_DISPATCH.labels(status_class=f"{status // 100}xx").inc()
 
     text = raw.decode("utf-8", errors="replace")
@@ -84,5 +92,5 @@ def dispatch(
         except ValueError:
             return {"status": status, "body": text[:2000]}
     if status == 429 or status >= 500 or 300 <= status < 400:
-        raise RetryableHttpError(f"HTTP {status} from {url}: {text[:300]}")
-    raise PermanentError(f"HTTP {status} from {url}: {text[:300]}")
+        raise RetryableHttpError(f"HTTP {status} from {address}: {text[:300]}")
+    raise PermanentError(f"HTTP {status} from {address}: {text[:300]}")

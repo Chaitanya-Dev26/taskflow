@@ -27,30 +27,37 @@ export async function syncPausedToRedis(db: Db, redis: Redis): Promise<string[]>
   return paused;
 }
 
+/** What Postgres knows about every queue. It works without Redis. */
+export async function readQueues(db: Db): Promise<Omit<QueueStats, "ready_depth">[]> {
+  const [settings, counts, oldest] = await Promise.all([
+    db.query<{ name: string; paused: boolean }>(`SELECT name, paused FROM queues`),
+    db.query<{ queue: string; state: string; n: number }>(
+      `SELECT queue, state, count(*)::int AS n FROM jobs
+        WHERE state IN ('scheduled', 'queued', 'running', 'retrying', 'dead')
+        GROUP BY queue, state`,
+    ),
+    db.query<{ queue: string; age_s: number }>(
+      `SELECT queue, extract(epoch FROM now() - min(run_at))::float8 AS age_s
+         FROM jobs WHERE state IN ('queued', 'retrying', 'scheduled') AND run_at <= now()
+        GROUP BY queue`,
+    ),
+  ]);
+  return QUEUES.map((name) => ({
+    name,
+    paused: settings.rows.find((r) => r.name === name)?.paused ?? false,
+    counts: Object.fromEntries(counts.rows.filter((r) => r.queue === name).map((r) => [r.state, r.n])),
+    oldest_waiting_s: oldest.rows.find((r) => r.queue === name)?.age_s ?? null,
+  }));
+}
+
 export function createQueuesRepo(db: Db, redis: Redis): QueuesRepo {
   return {
     async stats() {
-      const [settings, counts, oldest, depths] = await Promise.all([
-        db.query<{ name: string; paused: boolean }>(`SELECT name, paused FROM queues`),
-        db.query<{ queue: string; state: string; n: number }>(
-          `SELECT queue, state, count(*)::int AS n FROM jobs
-            WHERE state IN ('scheduled', 'queued', 'running', 'retrying', 'dead')
-            GROUP BY queue, state`,
-        ),
-        db.query<{ queue: string; age_s: number }>(
-          `SELECT queue, extract(epoch FROM now() - min(run_at))::float8 AS age_s
-             FROM jobs WHERE state IN ('queued', 'retrying', 'scheduled') AND run_at <= now()
-            GROUP BY queue`,
-        ),
+      const [queues, depths] = await Promise.all([
+        readQueues(db),
         Promise.all(QUEUES.map((q) => redis.llen(keys.queue(q)))),
       ]);
-      return QUEUES.map((name, i) => ({
-        name,
-        paused: settings.rows.find((r) => r.name === name)?.paused ?? false,
-        ready_depth: depths[i] ?? 0,
-        counts: Object.fromEntries(counts.rows.filter((r) => r.queue === name).map((r) => [r.state, r.n])),
-        oldest_waiting_s: oldest.rows.find((r) => r.queue === name)?.age_s ?? null,
-      }));
+      return queues.map((queue, i) => ({ ...queue, ready_depth: depths[i] ?? 0 }));
     },
 
     async setPaused(name, paused) {

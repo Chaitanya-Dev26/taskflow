@@ -22,7 +22,21 @@ await tf.schedules.create({ name: "nightly-sales", cron: "0 2 * * *", timezone: 
 
 **Safe retries:** `enqueue()` always sends an `Idempotency-Key` (a random one unless you pass yours) and retries network errors or 5xx responses with the *same* key, so a timeout can never create a duplicate job.
 
-## Receiving jobs in your app (HTTP target mode)
+## Jobs as functions in your app
+
+```ts
+import { createTaskFlow } from "@taskflow/client";
+
+const taskflow = createTaskFlow({ jobs: { create_invoice: async ({ orderId }: { orderId: string }) => createInvoice(orderId) } });
+
+export const POST = taskflow.handler; // Next.js. Express: taskflow.nodeHandler, before express.json()
+await taskflow.run("create_invoice", { orderId }, { key: paymentId });
+```
+
+It reads `TASKFLOW_URL`, `TASKFLOW_API_KEY`, `TASKFLOW_SIGNING_SECRET` and `APP_URL`. Throw `PermanentError` when another
+try can't help. More in the [integration guide](../../docs/integration.md#step-3b-run-jobs-inside-your-own-app-http-target-mode).
+
+## Receiving jobs without `createTaskFlow`
 ```ts
 import { verifySignature } from "@taskflow/client";
 

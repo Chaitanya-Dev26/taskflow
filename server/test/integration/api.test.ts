@@ -114,6 +114,15 @@ describe("retry + dead letter", () => {
   });
 });
 
+describe("GET /v1/jobs/:id", () => {
+  it("shows the newest 500 log lines, because the last ones explain a failure (ISSUE-049)", async () => {
+    const id = await insertJob(db, { state: "dead" });
+    await db.query(`INSERT INTO job_logs (job_id, attempt_no, message) SELECT $1, 1, 'line ' || n FROM generate_series(1, 600) n`, [id]);
+    const { logs } = (await get(`/v1/jobs/${id}`)).body.job;
+    expect([logs.length, logs[0].message, logs.at(-1).message]).toEqual([500, "line 101", "line 600"]);
+  });
+});
+
 describe("GET /v1/workers", () => {
   it("lists workers with heartbeat age", async () => {
     await db.query(`INSERT INTO workers (id, hostname, pid, queues) VALUES ('w1', 'h', 1, '{default}')`);
@@ -168,6 +177,17 @@ describe("schedules API", () => {
     // The job created by the trigger survives, detached from the deleted schedule.
     const job = await get(`/v1/jobs/${trig.body.job.id}`);
     expect(job.body.job.schedule_id).toBeNull();
+  });
+
+  it("sends its jobs to the app's address (ISSUE-051)", async () => {
+    const created = await post("/v1/schedules", { ...body, target_url: "https://shop.example/api/taskflow" });
+    const { id, target_url } = created.body.schedule;
+    expect(target_url).toBe("https://shop.example/api/taskflow");
+    expect((await post(`/v1/schedules/${id}/trigger`)).body.job.target_url).toBe("https://shop.example/api/taskflow");
+
+    expect((await patch(`/v1/schedules/${id}`, { enabled: false })).body.schedule.target_url).toBe(target_url);
+    expect((await patch(`/v1/schedules/${id}`, { target_url: null })).body.schedule.target_url).toBeNull();
+    expect((await post("/v1/schedules", { ...body, name: "bad", target_url: "shop.example" })).status).toBe(400);
   });
 
   it("rejects invalid cron (400), unknown timezone (400) and duplicate names (409)", async () => {

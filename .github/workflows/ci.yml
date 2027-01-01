@@ -168,6 +168,28 @@ jobs:
       - name: Audit production dependencies (fail on high/critical)
         run: npm audit --omit=dev --audit-level=high
 
+  site:
+    name: Website (Next.js)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - name: Build (includes type-check)
+        run: npm run build
+      - name: Audit production dependencies (fail on high/critical)
+        run: npm audit --omit=dev --audit-level=high
+
   shop:
     name: Example shop (Next.js)
     runs-on: ubuntu-latest
@@ -213,12 +235,14 @@ jobs:
           cache-dependency-path: sdk/python/pyproject.toml
       - name: Install test client
         run: pip install -e ./sdk/python "psycopg[binary]>=3.2" pytest==9.2.0
-      - name: Start the stack (API, 2 coordinators, 2 workers, Postgres, Redis)
-        run: docker compose up -d --build --scale worker=2 api coordinator worker
+      - name: Start the stack (API, 2 coordinators, 2 workers, Postgres, Redis, dashboard, website)
+        run: docker compose up -d --build --scale worker=2 api coordinator worker site
       - name: Wait for the API
         run: timeout 180 bash -c 'until curl -fsS http://localhost:8080/healthz > /dev/null; do sleep 2; done'
       - name: Smoke test
         run: python scripts/smoke.py
+      - name: Website in front, dashboard behind it
+        run: ./scripts/e2e_website.sh
       - name: Chaos run (worker kills, Redis wipe, leader kill, API restart)
         run: python -m pytest -q chaos
       - name: Collect container logs

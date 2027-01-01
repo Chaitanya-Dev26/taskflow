@@ -51,6 +51,19 @@ describe("TaskFlowClient", () => {
     });
   });
 
+  it("creates schedules, also for jobs that run in your app", async () => {
+    const { impl, calls } = fakeFetch([json(201, { schedule: { id: "s1" } }), json(201, { schedule: { id: "s2" } })]);
+    const tf = new TaskFlowClient({ baseUrl: "http://tf", apiKey: "k", fetch: impl });
+    const weekly = { name: "weekly", cron: "0 9 * * 1", type: "sales_report" };
+    expect((await tf.schedules.create(weekly)).id).toBe("s1");
+    await tf.schedules.create({ ...weekly, timezone: "Asia/Kolkata", maxAttempts: 1, timeoutSeconds: 60, targetUrl: "https://app/jobs" });
+    const defaults = { name: "weekly", cron_expr: "0 9 * * 1", job_type: "sales_report", payload: {}, timezone: "UTC", queue: "default", enabled: true };
+    expect(calls.map((c) => JSON.parse(c.init.body as string))).toEqual([
+      defaults,
+      { ...defaults, timezone: "Asia/Kolkata", max_attempts: 1, timeout_s: 60, target_url: "https://app/jobs" },
+    ]);
+  });
+
   it("retries enqueue on network errors and 5xx with the SAME idempotency key", async () => {
     const { impl, calls } = fakeFetch([new Error("ECONNRESET"), json(503, {}), json(202, { job: { id: "j1" } })]);
     const tf = new TaskFlowClient({ baseUrl: "http://tf", apiKey: "k", fetch: impl });

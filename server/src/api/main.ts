@@ -27,6 +27,7 @@ const app = createApp({
   db,
   apiKey: config.TASKFLOW_API_KEY,
   logger,
+  mcpReadOnly: config.MCP_READ_ONLY,
   ready: async () => {
     await db.query("SELECT 1");
     await redis.ping();

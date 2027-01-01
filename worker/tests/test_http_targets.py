@@ -12,6 +12,7 @@ import psycopg
 import pytest
 import redis
 
+from taskflow_worker.http_dispatch import printable
 from taskflow_worker.registry import Registry, TaskSpec
 from taskflow_worker.runtime import Worker
 from taskflow_worker.signing import signature_header, verify_signature
@@ -74,6 +75,12 @@ def test_ssrf_url_checks() -> None:
     with pytest.raises(UnsafeUrlError):
         assert_safe_url("http://localhost/x", allow_private=False)
     assert_safe_url("http://127.0.0.1:9/x", allow_private=True)
+
+
+def test_printable_address_has_no_secrets() -> None:
+    assert printable("https://ann:pa55@shop.example:8443/hook?token=s3cret#x") == (
+        "https://shop.example:8443/hook"
+    )
 
 
 # ---- dispatch against a real local HTTP server ---------------------------------------------
@@ -198,6 +205,27 @@ def test_client_errors_fail_permanently(
     run(http_worker, r, jid)
     state, _, err = job(db, jid)
     assert state == "dead" and "HTTP 422" in err
+
+
+@pytest.mark.parametrize("status", [500, 422])
+def test_log_shows_the_apps_answer_and_no_secrets(
+    db: psycopg.Connection[Any],
+    r: redis.Redis,
+    http_worker: Worker,
+    endpoint: tuple[str, Recorder],
+    status: int,
+) -> None:
+    url, rec = endpoint
+    rec.status, rec.body = status, b'{"error":"GST number missing"}'
+    jid = submit(db, "invoice", target_url=f"{url}/hook?token=s3cret")
+    run(http_worker, r, jid)
+    logs = db.execute("SELECT message FROM job_logs WHERE job_id = %s ORDER BY id", (jid,))
+    sent, failed = (row[0] for row in logs.fetchall())
+    assert sent == f"POST {url}/hook (attempt 1)"
+    assert failed.endswith(f'HTTP {status} from {url}/hook: {{"error":"GST number missing"}}')
+    assert "Traceback" not in failed
+    last_error = db.execute("SELECT last_error FROM jobs WHERE id = %s", (jid,)).fetchone()
+    assert last_error == (failed,)
 
 
 def test_unreachable_endpoint_is_retried(

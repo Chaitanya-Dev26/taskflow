@@ -89,6 +89,9 @@ export class TaskFlowClient {
           payload: s.payload ?? {},
           timezone: s.timezone ?? "UTC",
           queue: s.queue ?? "default",
+          max_attempts: s.maxAttempts,
+          timeout_s: s.timeoutSeconds,
+          target_url: s.targetUrl,
           enabled: s.enabled ?? true,
         })
       ).schedule,

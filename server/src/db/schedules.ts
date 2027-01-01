@@ -14,6 +14,7 @@ export interface ScheduleRow {
   queue: string;
   max_attempts: number | null;
   timeout_s: number | null;
+  target_url: string | null;
   enabled: boolean;
   next_run_at: Date | null;
   last_run_at: Date | null;
@@ -31,6 +32,8 @@ export interface ScheduleInput {
   queue: string;
   max_attempts?: number | null;
   timeout_s?: number | null;
+  /** HTTP target mode: where the schedule's jobs are sent. */
+  target_url?: string | null;
   enabled: boolean;
 }
 
@@ -49,7 +52,7 @@ export interface SchedulesRepo {
 }
 
 const COLS = `id, name, cron_expr, timezone, job_type, payload, queue, max_attempts, timeout_s,
-  enabled, next_run_at, last_run_at, last_job_id, created_at, updated_at`;
+  target_url, enabled, next_run_at, last_run_at, last_job_id, created_at, updated_at`;
 
 function isUniqueViolation(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: string }).code === "23505";
@@ -74,12 +77,12 @@ export function createSchedulesRepo(db: Db): SchedulesRepo {
       try {
         const { rows } = await db.query<ScheduleRow>(
           `INSERT INTO schedules (name, cron_expr, timezone, job_type, payload, queue,
-                                  max_attempts, timeout_s, enabled, next_run_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                  max_attempts, timeout_s, target_url, enabled, next_run_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
            RETURNING ${COLS}`,
           [
             input.name, input.cron_expr, input.timezone, input.job_type, JSON.stringify(input.payload),
-            input.queue, input.max_attempts ?? null, input.timeout_s ?? null, input.enabled, next,
+            input.queue, input.max_attempts ?? null, input.timeout_s ?? null, input.target_url ?? null, input.enabled, next,
           ],
         );
         return rows[0]!;
@@ -104,12 +107,12 @@ export function createSchedulesRepo(db: Db): SchedulesRepo {
         try {
           const res = await tx.query<ScheduleRow>(
             `UPDATE schedules SET name = $2, cron_expr = $3, timezone = $4, job_type = $5, payload = $6,
-                    queue = $7, max_attempts = $8, timeout_s = $9, enabled = $10, next_run_at = $11,
-                    updated_at = now()
+                    queue = $7, max_attempts = $8, timeout_s = $9, target_url = $10, enabled = $11,
+                    next_run_at = $12, updated_at = now()
               WHERE id = $1 RETURNING ${COLS}`,
             [
               id, merged.name, merged.cron_expr, merged.timezone, merged.job_type, JSON.stringify(merged.payload),
-              merged.queue, merged.max_attempts, merged.timeout_s, merged.enabled, next,
+              merged.queue, merged.max_attempts, merged.timeout_s, merged.target_url, merged.enabled, next,
             ],
           );
           return res.rows[0]!;
@@ -136,6 +139,7 @@ export function createSchedulesRepo(db: Db): SchedulesRepo {
           payload: s.payload,
           maxAttempts: s.max_attempts,
           timeoutS: s.timeout_s,
+          targetUrl: s.target_url,
           scheduleId: s.id,
         });
         await tx.query(`UPDATE schedules SET last_job_id = $2 WHERE id = $1`, [id, job!.id]);

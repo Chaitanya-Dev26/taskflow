@@ -165,6 +165,40 @@ default) of the first hand-back.
 
 ## Step 3b: Run jobs inside your own app (HTTP target mode)
 
+### The short way, in TypeScript or JavaScript
+
+Write your jobs as functions and connect them once. TaskFlow calls your app for every job:
+
+```ts
+// lib/taskflow.ts
+import { createTaskFlow, PermanentError } from "@taskflow/client";
+
+export const taskflow = createTaskFlow({
+  jobs: {
+    create_invoice: async ({ orderId }: { orderId: string }) => {
+      const order = await findOrder(orderId);
+      if (!order) throw new PermanentError("unknown order"); // don't try again
+      return createInvoice(order); // any other error: tried again
+    },
+  },
+});
+
+// Next.js: app/api/taskflow/route.ts
+export const POST = taskflow.handler;
+
+// Express: before express.json()
+app.post("/api/taskflow", taskflow.nodeHandler);
+
+// Anywhere on the server. The same job with the same key is only accepted once.
+await taskflow.run("create_invoice", { orderId }, { key: paymentId });
+```
+
+It reads `TASKFLOW_URL`, `TASKFLOW_API_KEY`, `TASKFLOW_SIGNING_SECRET` and `APP_URL`, your app's address as TaskFlow
+reaches it. Each can also be passed to `createTaskFlow`. A job's second parameter holds its `id`, `attempt` and
+`maxAttempts`. In rare cases a job runs twice, so check first whether its work was already done.
+
+### The long way, for any language
+
 Point a job type at an endpoint in your app. Registering returns a **per-target signing secret**,
 shown only when the target is created or its secret is rotated:
 
@@ -231,9 +265,86 @@ await taskflow.schedules.create({
 });
 ```
 
+For a job that you run with `createTaskFlow`, add the address of its route as `targetUrl`, for example
+`https://your-app.com/api/taskflow`. `maxAttempts` and `timeoutSeconds` are optional, as for a single
+job. In Python the three are called `target_url`, `max_attempts` and `timeout_s`.
+
 Each fire gets a unique key (`sched:<id>:<fire time>`), so a schedule can't create two jobs for
 the same fire time. Creating a schedule whose name already exists returns `409`. Preview upcoming
 run times with `GET /v1/schedules/preview?cron=0%202%20*%20*%20*&tz=Asia/Kolkata`.
+
+## Connect an AI agent
+
+Claude Code, Codex, Gemini and other agents that speak MCP can work with your jobs: "What failed today, and why?",
+"Did order 1042 get its invoice?", "Run the failed invoices again." They connect to `/mcp` with your API key.
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http taskflow "$TASKFLOW_URL/mcp" --header "Authorization: Bearer $TASKFLOW_API_KEY"
+```
+
+**Codex**
+
+```bash
+codex mcp add taskflow --url "$TASKFLOW_URL/mcp" --bearer-token-env-var TASKFLOW_API_KEY
+```
+
+**Gemini CLI**
+
+```bash
+gemini mcp add --transport http --header 'Authorization: Bearer $TASKFLOW_API_KEY' taskflow "$TASKFLOW_URL/mcp"
+```
+
+**Cursor:** `.cursor/mcp.json` in your project
+
+```json
+{
+  "mcpServers": {
+    "taskflow": {
+      "url": "http://localhost:8080/mcp",
+      "headers": { "Authorization": "Bearer ${env:TASKFLOW_API_KEY}" }
+    }
+  }
+}
+```
+
+**Your whole team:** `.mcp.json` in your project, for Claude Code and VS Code. Everyone uses the key from their own
+environment, so you can commit the file.
+
+```json
+{
+  "mcpServers": {
+    "taskflow": {
+      "type": "http",
+      "url": "${TASKFLOW_URL}/mcp",
+      "headers": { "Authorization": "Bearer ${TASKFLOW_API_KEY}" }
+    }
+  }
+}
+```
+
+**Any other agent:** choose "HTTP" or "Streamable HTTP", the address `<your TaskFlow>/mcp`, and the header
+`Authorization: Bearer <API key>` or `X-API-Key: <API key>`. Agents that run in the cloud, such as claude.ai and
+ChatGPT, can only reach a TaskFlow with a public HTTPS address.
+
+| Tool | What it does | Changes something |
+|---|---|---|
+| `get_overview` | Shows what worked, what failed and why, and how the queues and workers are doing | No |
+| `list_jobs` | Finds jobs by state, type, time, error, or words such as an order number or an email address | No |
+| `get_job` | Shows a job's data, its last tries, the end of its log, and its result | No |
+| `replay_jobs` | Runs failed jobs again, by id or all of one type from the last hours | Yes |
+| `list_schedules` | Shows the schedules and when they run next | No |
+| `create_schedule` | Runs a job at the times you ask for, the same way your app runs it | Yes |
+| `delete_schedule` | Stops a schedule for good | Yes |
+
+- **Replays are real.** A job can charge a card or send a message a second time. The tool is marked as one that can't
+  be undone, so your agent can ask you first. Don't switch that question off.
+- **Looking only:** set `MCP_READ_ONLY=true` for the API, and the three tools that change something disappear.
+- **Every change is logged.** The API's log shows what an agent replayed, created or deleted, without the jobs' data.
+- **Your agent sees your data.** `get_job` includes payloads, results and logs, and the agent sends them to its AI
+  provider. Put ids into payloads rather than names, addresses or card data.
+- **The key opens everything.** There is one key for the whole API, so only give it to agents you trust.
 
 ## A complete working example
 
