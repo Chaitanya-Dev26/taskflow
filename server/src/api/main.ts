@@ -8,6 +8,10 @@ import { createLogger } from "../lib/logger.js";
 import { initMetrics } from "../lib/metrics.js";
 import { createRedis } from "../redis/client.js";
 import { createApp } from "./app.js";
+import { createDrain } from "./shutdown.js";
+
+/** Shorter than the 10 s that Docker waits before it kills a container. */
+const DRAIN_TIMEOUT_MS = 8000;
 
 const config = loadConfig();
 const logger = createLogger("api", config.LOG_LEVEL);
@@ -31,9 +35,15 @@ const app = createApp({
 
 const server = app.listen(config.PORT, () => logger.info({ port: config.PORT }, "api listening"));
 
+const drain = createDrain(server);
+
+let shuttingDown = false;
 async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   logger.info({ signal }, "shutting down");
-  server.close();
+  // Requests in progress still need the database, so it is closed only after the last one.
+  if (!(await drain(DRAIN_TIMEOUT_MS))) logger.warn("some requests took too long to finish and were cut off");
   await Promise.allSettled([db.end(), redis.quit()]);
   process.exit(0);
 }
