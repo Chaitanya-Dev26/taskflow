@@ -16,4 +16,4 @@ export const SIGNING_SECRET = process.env.TASKFLOW_SIGNING_SECRET ?? "dev-signin
 export const SHOP_PUBLIC_URL = process.env.SHOP_PUBLIC_URL ?? "http://localhost:3200";
 
 /** Where humans open the TaskFlow dashboard (links from the shop UI). */
-export const DASHBOARD_URL = process.env.TASKFLOW_DASHBOARD_URL ?? "http://localhost:3100";
+export const DASHBOARD_URL = process.env.TASKFLOW_DASHBOARD_URL ?? "http://localhost:3100/dashboard";

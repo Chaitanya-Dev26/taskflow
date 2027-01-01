@@ -106,7 +106,7 @@ export function Shop() {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const dash = s?.dashboardUrl ?? "http://localhost:3100";
+  const dash = s?.dashboardUrl ?? "http://localhost:3100/dashboard";
 
   async function post(path: string, body: object, key: string) {
     setBusy(key);

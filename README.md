@@ -69,7 +69,7 @@ curl -s -X POST localhost:8080/v1/jobs \
 # → 202 {"job":{"id":"d04eee77-…","state":"queued",…}}
 ```
 
-Then watch it on the dashboard at **http://localhost:3100**, or ask the API:
+Then watch it on the dashboard at **http://localhost:3100/dashboard**, or ask the API:
 
 ```bash
 curl -s localhost:8080/v1/jobs/<id> -H 'X-API-Key: dev-secret-key'
@@ -78,7 +78,8 @@ curl -s localhost:8080/v1/jobs/<id> -H 'X-API-Key: dev-secret-key'
 
 | Service | URL |
 |---|---|
-| Dashboard | http://localhost:3100 |
+| Website | http://localhost:3100 |
+| Dashboard | http://localhost:3100/dashboard |
 | REST API | http://localhost:8080 (key: `dev-secret-key`) |
 | Grafana | http://localhost:3300 |
 | Prometheus | http://localhost:9090 |
@@ -236,14 +237,15 @@ python bench/run.py --quick --out-dir /tmp/tf-bench    # benchmark smoke test
 ```
 
 [CI](.github/workflows/ci.yml) runs on pushes to `main` and on pull requests. It checks the server, the
-worker, both SDKs, the dashboard and the example shop, then starts the full Docker stack for the smoke
-test and the chaos suite.
+worker, both SDKs, the dashboard, the website and the example shop, then starts the full Docker stack for
+the smoke test and the chaos suite.
 
 ```
 server/        API and coordinator (TypeScript), database migrations
 worker/        Python worker
 lua/           Redis scripts shared by the coordinator and the workers
 dashboard/     Next.js dashboard
+site/          Website, the front page of TaskFlow
 sdk/           TypeScript and Python SDKs
 examples/shop/ Example app
 chaos/         Chaos test suite

@@ -1,6 +1,8 @@
 "use client";
 
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
+import { BASE_PATH } from "./base-path";
 import type { Job, JobDetail, JobState, QueueStats, Schedule, Stats, Target, Worker } from "./types";
 
 /** All calls go through the dashboard's own server-side proxy (/api/tf), which holds the
@@ -12,7 +14,7 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api/tf${path}`, {
+  const res = await fetch(`${BASE_PATH}/api/tf${path}`, {
     ...init,
     headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
   });
@@ -24,8 +26,19 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const POLL_MS = 2000;
 
+/**
+ * For data that the sidebar and a page both show. React takes over the server's HTML in parts, so
+ * the sidebar can have its answer before the page starts. The page must still start without data,
+ * because that is what the server sent (ISSUE-045).
+ */
+function useSharedQuery<T>(options: UseQueryOptions<T>) {
+  const started = useSyncExternalStore(() => () => {}, () => true, () => false);
+  const { data, isLoading } = useQuery(options);
+  return started ? { data, isLoading } : { data: undefined, isLoading: true };
+}
+
 export function useStats(windowMin: number) {
-  return useQuery({
+  return useSharedQuery({
     queryKey: ["stats", windowMin],
     queryFn: () => api<Stats>(`/v1/stats?window_min=${windowMin}`),
     refetchInterval: POLL_MS,
@@ -34,7 +47,7 @@ export function useStats(windowMin: number) {
 }
 
 export function useQueues() {
-  return useQuery({ queryKey: ["queues"], queryFn: () => api<{ queues: QueueStats[] }>("/v1/queues"), refetchInterval: POLL_MS });
+  return useSharedQuery({ queryKey: ["queues"], queryFn: () => api<{ queues: QueueStats[] }>("/v1/queues"), refetchInterval: POLL_MS });
 }
 
 export function useWorkers() {

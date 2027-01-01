@@ -50,7 +50,7 @@ The default for jobs without their own `max_attempts` (and no `@task` setting) i
 
 ## Observability
 
-- **Dashboard** (http://localhost:3100): overview charts, a jobs table with an attempt timeline, logs, payload and result, plus queues, workers, schedules, targets and the dead-letter queue with bulk replay.
+- **Dashboard** (http://localhost:3100/dashboard): overview charts, a jobs table with an attempt timeline, logs, payload and result, plus queues, workers, schedules, targets and the dead-letter queue with bulk replay.
 - **Grafana** (http://localhost:3300): the provisioned "TaskFlow overview" dashboard (throughput, failure rate, queue-wait percentiles, backlog, outbox lag, recoveries).
 - **Metrics:** `/metrics` on the API, the coordinators (`:9464`) and every worker (`:9100`), discovered by Prometheus.
 - **Tracing:** an incoming `X-Request-Id` is stored on the job and appears in the API and worker log lines for it (structured JSON logs).

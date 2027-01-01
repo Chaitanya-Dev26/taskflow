@@ -49,6 +49,8 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-042 | 8 | The relay's LISTEN connection was retried only once after it dropped | ✅ resolved |
 | ISSUE-043 | 8 | Stopping the API could fail a request that was still in progress | ✅ resolved |
 | ISSUE-044 | 8 | **Security:** callbacks could reach private addresses hidden inside IPv6 ones | ✅ resolved |
+| ISSUE-045 | 8 | React error 418 on the dashboard's Overview and Queues pages | ✅ resolved |
+| ISSUE-046 | 8 | Website: a link to the place you are already at did nothing | ✅ resolved |
 
 ---
 
@@ -524,6 +526,22 @@ Status: 🔴 open · ✅ resolved
 - **Problem while fixing:** blocking all of NAT64 would have been simpler, but on IPv6-only networks that is how *public* IPv4 addresses are reached, so callbacks there would have stopped working. Only the private ones are blocked, and a test covers both cases.
 - **Verified:** the same 8 new addresses are tested in Node (6 failed before) and in Python, whose guard already blocked them, plus one public NAT64 address in Node.
 - **What remains:** the Python guard for HTTP targets blocks *all* NAT64 addresses. That is safe, but HTTP targets may not work on IPv6-only networks.
+
+## ISSUE-045 — React reported an error on the dashboard's Overview and Queues pages ✅
+- **Phase:** 8 (found while putting the website in front of the dashboard); dates from Phase 5
+- **Symptom:** the browser console showed React error 418, "the server rendered HTML didn't match the client". The pages looked right, because React throws that part away and builds it again.
+- **Root cause:** React takes over the server's HTML in parts. The sidebar came first and loaded the numbers for its counters. When the answer arrived before the page itself had started, the page began with data, although the server had sent it without.
+- **Fix:** data that the sidebar and a page share goes through `useSharedQuery()` in `dashboard/src/lib/api.ts`. Every part starts without data, as the server sent it, and shows the numbers right after.
+- **Problem while fixing:** it appeared right after the dashboard had moved to `/dashboard`, so the move looked like the cause. The dashboard from `main` showed the same error. With an API that answers after 600 ms it was gone, which pointed to the timing.
+- **Verified:** 21 visits to all 7 pages: 6 errors before, 0 after.
+
+## ISSUE-046 — a link to the place you are already at did nothing ✅
+- **Phase:** 8 (website; found while testing the launch page)
+- **Symptom:** clicking "Payments" and later "Imports" in the footer went to the demo only the first time, and the logo on the front page didn't go to the top. Worse, the next page then opened in the middle or at its bottom.
+- **Root cause:** Next.js 16.4.6 ignores a link whose address is already in the address bar. It still remembers the `#place`, and looks for it on the next page instead of going to the top.
+- **Fix:** every link uses `site/src/components/ui/link.tsx`, which handles jumps within a page itself. Next.js only changes pages.
+- **Problem while fixing:** the first version covered only links to exactly the same address. The menu of the docs uses plain links that Next.js doesn't notice, so the same error could come back from there.
+- **Verified:** six kinds of clicks that did nothing before now work, as do the back and forward buttons. Of 18 page changes after such clicks, 6 opened at the wrong height before and 0 after.
 
 ## Problems with the test setup while fixing ISSUE-034 to ISSUE-044
 None of these were TaskFlow bugs, but each could have given a wrong result.

@@ -104,9 +104,16 @@ services:
       TASKFLOW_API_URL: http://api:8080
       TASKFLOW_API_KEY: ${TASKFLOW_API_KEY:-dev-secret-key}
       DASHBOARD_READ_ONLY: ${DASHBOARD_READ_ONLY:-false}
-    ports: ["${DASHBOARD_PORT:-3100}:3000"]
     depends_on:
       api: { condition: service_healthy }
+
+  # The front door: the website is the first page, and it passes /dashboard on to the dashboard.
+  site:
+    build: { context: ./site }
+    image: taskflow-site:dev
+    restart: unless-stopped
+    ports: ["${SITE_PORT:-3100}:80"]
+    depends_on: [dashboard]
 
   # ---- Observability --------------------------------------------------------------------
   prometheus:
@@ -145,7 +152,7 @@ services:
       TASKFLOW_API_KEY: ${TASKFLOW_API_KEY:-dev-secret-key}
       TASKFLOW_SIGNING_SECRET: ${TASKFLOW_SIGNING_SECRET:-dev-signing-secret-change-me}
       SHOP_PUBLIC_URL: http://shop:3000          # how TaskFlow reaches the shop
-      TASKFLOW_DASHBOARD_URL: http://localhost:${DASHBOARD_PORT:-3100}
+      TASKFLOW_DASHBOARD_URL: http://localhost:${SITE_PORT:-3100}/dashboard
     ports: ["${SHOP_PORT:-3200}:3000"]
     depends_on:
       api: { condition: service_healthy }

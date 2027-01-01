@@ -430,6 +430,11 @@ Started: 2026-11-27 · **Not completed:** the open tasks below are planned but n
 
 - **README turned into a front page (2027-01-01):** what TaskFlow is and why, features, quickstart, short code samples, how it works, reliability, performance, project status, and dashboard screenshots in light and dark (real dashboard, demo data).
   - The step-by-step guide moved to `docs/integration.md`; the REST API, configuration and monitoring moved to `docs/reference.md`. Failure cases beyond the main ones are in `docs/design.md` §7.
+- **Website as the front page (2027-01-01):** `site/`, a landing page with pricing, docs and contact, opens first at http://localhost:3100. The dashboard moved to `/dashboard`.
+  - There are no accounts yet, so "Sign in" and "Start free" open a launch page with a countdown. Its date (1 March 2027) is a placeholder.
+  - The two stay separate apps. A new Compose service `site` (nginx) serves the website as plain files and passes `/dashboard` on, so the website can also go online alone.
+  - The website shows features that aren't built yet. `site/README.md` lists which ones.
+  - CI checks the website too, and `scripts/e2e_website.sh` tests both behind one address.
 
 ### Open tasks and how we'll do them
 | # | Task | Plan | Needs |

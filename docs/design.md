@@ -40,6 +40,7 @@ flowchart TB
 | **PostgreSQL** | | Source of truth for jobs, attempts, logs, schedules, targets, workers and the outbox. |
 | **Redis** | | Ready lists, the delayed set, per-worker processing lists, heartbeats. Disposable: rebuilt from Postgres. |
 | **Dashboard** | Next.js | Operator UI; talks to the API through server-side route handlers, so the API key never reaches the browser. |
+| **Website** | Next.js, nginx | The front page. nginx serves it as plain files and passes `/dashboard` on to the dashboard. |
 
 ## 3. Data model
 
