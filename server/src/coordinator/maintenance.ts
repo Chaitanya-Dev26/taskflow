@@ -42,9 +42,13 @@ export class RedisRebuilder {
  * while `tf:epoch` survived): re-enqueue jobs that have been due for longer than `staleAfterS`
  * without being started and have no pending outbox row.
  *
+ * Each run takes up to `limit` jobs per queue, so a backlog in one queue can't hide a lost job in
+ * another. `requeued_at` makes later runs continue where this one stopped (ISSUE-039). Paused
+ * queues are left out: their jobs are supposed to wait.
+ *
  * Trade-off (documented): under a backlog longer than `staleAfterS`, this adds duplicate ids
- * for jobs that are merely waiting their turn. Duplicates are skipped at claim time, so this
- * costs some Redis memory, never correctness.
+ * for jobs that are merely waiting their turn, at most one per job every `staleAfterS`.
+ * Duplicates are skipped at claim time, so this costs some Redis memory, never correctness.
  */
 export class StaleQueueReconciler {
   constructor(
@@ -56,14 +60,27 @@ export class StaleQueueReconciler {
 
   async reconcile(): Promise<number> {
     const { rowCount } = await this.db.query(
-      `INSERT INTO outbox (job_id, queue, target, run_at)
-       SELECT j.id, j.queue, 'ready', j.run_at
-         FROM jobs j
-        WHERE j.state IN ('queued', 'retrying', 'scheduled')
-          AND j.run_at < now() - make_interval(secs => $1)
-          AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.job_id = j.id)
-        ORDER BY j.run_at
-        LIMIT $2`,
+      `WITH picked AS (
+         SELECT stale.id
+           FROM queues q
+          CROSS JOIN LATERAL (
+            SELECT j.id
+              FROM jobs j
+             WHERE j.queue = q.name
+               AND j.state IN ('queued', 'retrying', 'scheduled')
+               AND j.run_at < now() - make_interval(secs => $1)
+               AND (j.requeued_at IS NULL OR j.requeued_at < now() - make_interval(secs => $1))
+               AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.job_id = j.id)
+             ORDER BY GREATEST(j.run_at, j.requeued_at)
+             LIMIT $2
+               FOR UPDATE SKIP LOCKED) stale
+          WHERE NOT q.paused),
+       marked AS (
+         UPDATE jobs j SET requeued_at = now()
+           FROM picked WHERE j.id = picked.id
+         RETURNING j.id, j.queue, j.run_at)
+       INSERT INTO outbox (job_id, queue, target, run_at)
+       SELECT id, queue, 'ready', run_at FROM marked ORDER BY run_at`,
       [this.staleAfterS, this.limit],
     );
     if (rowCount) this.logger.warn({ requeued: rowCount }, "re-enqueued long-waiting jobs (reconciler)");

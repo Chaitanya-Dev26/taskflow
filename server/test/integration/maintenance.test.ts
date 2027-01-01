@@ -100,6 +100,41 @@ describe("StaleQueueReconciler", () => {
     expect(await new StaleQueueReconciler(db, logger, 600).reconcile()).toBe(1);
     expect((await outbox()).map((r) => r.job_id)).toEqual([oldWithOutbox, old]);
   });
+
+  describe("with a large backlog (ISSUE-039)", () => {
+    const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000);
+    /** One run, then the relay: returns the ids it pushed to Redis. */
+    async function run(limit = 3) {
+      await new StaleQueueReconciler(db, logger, 600, limit).reconcile();
+      const ids = (await outbox()).map((r) => r.job_id);
+      await db.query(`DELETE FROM outbox`);
+      return ids;
+    }
+
+    it("ignores paused queues, and picks their jobs up again after a resume", async () => {
+      const waiting = await insertJob(db, { queue: "low", run_at: hoursAgo(5) });
+      await db.query(`UPDATE queues SET paused = true WHERE name = 'low'`);
+      expect(await run()).toEqual([]);
+      await db.query(`UPDATE queues SET paused = false WHERE name = 'low'`);
+      expect(await run()).toEqual([waiting]);
+    });
+
+    it("rescues a lost job in one queue although another queue has a longer backlog", async () => {
+      for (let i = 0; i < 5; i++) await insertJob(db, { queue: "low", run_at: hoursAgo(5) });
+      const lost = await insertJob(db, { queue: "high", run_at: hoursAgo(1) });
+      expect(await run()).toContain(lost);
+    });
+
+    it("works through the whole backlog of one queue instead of re-adding the oldest jobs", async () => {
+      const ids: string[] = [];
+      for (let i = 0; i < 7; i++) ids.push(await insertJob(db, { run_at: hoursAgo(20 - i) }));
+      expect([await run(), await run(), await run()]).toEqual([ids.slice(0, 3), ids.slice(3, 6), ids.slice(6)]);
+      expect(await run()).toEqual([]); // all were re-added less than 600 s ago
+
+      await db.query(`UPDATE jobs SET requeued_at = requeued_at - interval '1 hour' WHERE id = $1`, [ids[4]]);
+      expect(await run()).toEqual([ids[4]]);
+    });
+  });
 });
 
 describe("pruneWorkers (ISSUE-005)", () => {
