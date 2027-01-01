@@ -14,7 +14,7 @@ export function deadLetterRouter(jobs: JobsRepo): Router {
   r.post("/replay", async (req, res) => {
     const body = ReplayBody.parse(req.body ?? {});
     const replayed = await jobs.replayDead({ type: body.type, queue: body.queue }, body.limit, body.extra_attempts);
-    res.status(202).json({ replayed });
+    res.status(202).json({ replayed: replayed.length });
   });
 
   return r;

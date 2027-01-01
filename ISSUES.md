@@ -53,6 +53,10 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-046 | 8 | Website: a link to the place you are already at did nothing | ✅ resolved |
 | ISSUE-047 | 8 | Website: the two big buttons at the top of the front page couldn't be clicked | ✅ resolved |
 | ISSUE-048 | 9 | The API wrote the API key into its logs | ✅ resolved |
+| ISSUE-049 | 9 | The end of a long job log was missing | ✅ resolved |
+| ISSUE-050 | 9 | **Security:** a secret in an app's address ended up in errors and logs | ✅ resolved |
+| ISSUE-051 | 9 | Schedules couldn't reach apps that get their jobs over HTTP | ✅ resolved |
+| ISSUE-052 | 9 | The MCP server only worked well with one agent | ✅ resolved |
 
 ---
 
@@ -560,6 +564,56 @@ Status: 🔴 open · ✅ resolved
 - **Fix:** `server/src/lib/logger.ts` hides `X-API-Key`, `Authorization` and `Cookie`.
 - **If you ran TaskFlow with a real key:** replace the key, because older logs still contain it.
 - **Verified:** a unit test sends a request and looks for the key in everything that was logged. Found 22 times in one test run before, 0 after.
+
+## ISSUE-049 — the end of a long job log was missing ✅
+- **Phase:** 9 (found while reviewing the MCP server); in the code since Phase 1
+- **Symptom:** the API and the dashboard showed the first 500 log lines of a job. If there were more, the last lines were missing, and those usually say why the job failed.
+- **Root cause:** the query read the lines from the start and stopped after 500.
+- **Fix:** it reads the newest 500 and shows them in order (`server/src/db/jobs.ts`).
+- **Verified:** an integration test with 600 lines expects lines 101 to 600. It got 1 to 500 before.
+
+## ISSUE-050 — a secret in an app's address ended up in errors and logs ✅
+- **Phase:** 9 (found while reviewing the MCP server); dates from Phase 5a
+- **Symptom:** an address such as `https://shop.example/hook?token=…` was written in full into the job's errors and log. Everyone who could open the dashboard, and every AI agent, could read the token. Each failed try also added up to 20 lines of our own worker's code to the log, which say nothing about the app.
+- **Root cause:** the worker printed the address as it was, and treated an app's error answer like a crash of its own.
+- **Fix:** `worker/taskflow_worker/http_dispatch.py` prints only protocol, host and path. When a job runs in an app, the log shows the app's answer. Python handlers keep their traceback, because there it points to the customer's code.
+- **If your addresses contain a token:** replace it, because older errors and logs still show it.
+- **Problem while fixing:** the first test also had a login in the address (`https://user:password@…`). Python's HTTP client can't open such addresses at all, so the test failed for a different reason. The login now has its own test.
+- **Verified:** the new tests look for the token in the log and in the error. It was there before and is gone now.
+
+## ISSUE-051 — schedules couldn't reach apps that get their jobs over HTTP ✅
+- **Phase:** 9 (found while reviewing the MCP server); dates from Phase 5a
+- **Symptom:** `createTaskFlow` sends the app's address with every job. A schedule for the same job had no place for the address, so its jobs reached nobody.
+- **Root cause:** address, tries and time limit came with Phase 5a for single jobs, but schedules never got the address.
+- **Fix:** a new column `target_url` with a migration, the field in the API, and `targetUrl` / `target_url` in both SDKs. The MCP tool `create_schedule` copies the address and the limits from the app's recent jobs.
+- **Problem while fixing:** copying the limits from the last job was wrong too. Every replay gives a job one more try, so a job that must run only once would have got two. The tool now takes the lowest number of the last 20 jobs.
+- **What remains:** the schedule form on the dashboard has no field for the address yet.
+- **Verified:** integration tests, and once for real: Claude Code created a schedule, and the test shop ran the job at the next full minute with the app's own limits.
+
+## ISSUE-052 — the MCP server only worked well with one agent ✅
+- **Phase:** 9 (full review of the new MCP server)
+
+| What was wrong | Now |
+|---|---|
+| Agents with the newest MCP version (2026-07-28) couldn't connect at all | The official follow-up package speaks the newest and the older versions |
+| The key only worked as `X-API-Key`, but some agents can only send `Authorization: Bearer` | Both work |
+| An answer could be 428,741 characters long. Claude Code shows at most 50,000 | Every text has a limit. The same test gives at most 25,732 |
+| "Run the failed invoices again" could replay failures from months ago, and cancelled jobs by their id | A type needs the hours to look back, and only failed jobs run again |
+| A filter that a tool didn't know was ignored, so it could match far more jobs than meant | It is refused, with the reason |
+| No tool could answer "what failed, and why?", "is anything stuck?" or "what happened to order 1042?" | `get_overview`, and a search in `list_jobs` |
+| Schedules could be created, but not seen or deleted | `list_schedules` and `delete_schedule` |
+
+- **Problems while fixing:** all tests were green, and the real Claude Code still got four things wrong.
+  - It couldn't find the "sales report" job, because the search left out the names of the jobs.
+  - It reported four failed invoices as one order, because it only saw one example. It now sees up to five keys.
+  - It asked for a yes that the user had already given. The instructions now say "asked for it or agreed to it".
+  - It thought TaskFlow's clock was a day behind, because times are in UTC. The instructions now say so, and schedules show their own time zone.
+- **Left out on purpose:** the official test also expects a check of the `Origin` header. That protects servers without a key from web pages. Here every request needs the key, so the check would only add a way to lock an agent out.
+- **Verified:**
+  - 21 integration tests with the official client, in the newest and the older version, and the official tests for connecting and listing tools.
+  - Claude Code against a small test shop: it explained five failures, replayed nothing while it was only asked about them, then replayed exactly the four invoices it was told to. The shop created all four.
+  - Codex sees all seven tools, and Gemini CLI connects. Neither was signed in, so they haven't answered a question yet.
+  - With a million jobs, the overview takes 0.2 s and a search 1.6 s.
 
 ## Problems with the test setup while fixing ISSUE-034 to ISSUE-044
 None of these were TaskFlow bugs, but each could have given a wrong result.

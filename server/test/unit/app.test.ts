@@ -52,11 +52,14 @@ function fakeRepo(): JobsRepo & { created: NewJob[] } {
     async list() {
       return { items: [...rows.values()], nextCursor: null };
     },
+    async count() {
+      return rows.size;
+    },
     async retry() {
       return { ok: false, reason: "not_found" };
     },
     async replayDead() {
-      return 0;
+      return [];
     },
     async listWorkers() {
       return [];
@@ -87,6 +90,15 @@ describe("auth", () => {
   it("rejects a wrong API key of the same length", async () => {
     const res = await app().http.post("/v1/jobs").set("x-api-key", "test-key-999").send({ type: "noop" });
     expect(res.status).toBe(401);
+  });
+
+  it("accepts the key as a bearer token, which some AI agents need", async () => {
+    const { http } = app();
+    expect((await http.get("/v1/jobs").set("authorization", `Bearer ${KEY}`)).status).toBe(200);
+    for (const wrong of ["Bearer test-key-999", `Basic ${KEY}`, "Bearer"]) {
+      const res = await http.get("/v1/jobs").set("authorization", wrong);
+      expect([res.status, res.headers["www-authenticate"]]).toEqual([401, "Bearer"]);
+    }
   });
 
   it("leaves health endpoints public", async () => {

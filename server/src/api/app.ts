@@ -94,7 +94,7 @@ export function createApp(deps: AppDeps) {
   app.use(
     "/mcp",
     apiKeyAuth(deps.apiKey),
-    mcpRouter({ jobs: deps.jobs, schedules: deps.schedules, logger: deps.logger, readOnly: deps.mcpReadOnly ?? false }),
+    mcpRouter({ ...deps, readOnly: deps.mcpReadOnly ?? false }),
   );
 
   app.use((_req, res) => {

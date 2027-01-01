@@ -30,23 +30,32 @@ export async function resetState(db: pg.Pool, redis: Redis): Promise<void> {
   await redis.flushdb();
 }
 
-/** Insert a job row directly (bypassing the API) in any state. */
+/** Insert a job row directly (bypassing the API) in any state. Columns that aren't given keep their defaults. */
 export async function insertJob(
   db: pg.Pool,
-  cols: { type?: string; queue?: string; state?: string; attempts?: number; max_attempts?: number | null; worker_id?: string | null; run_at?: Date },
+  cols: {
+    type?: string;
+    queue?: string;
+    payload?: object;
+    state?: string;
+    attempts?: number;
+    max_attempts?: number | null;
+    timeout_s?: number;
+    worker_id?: string | null;
+    run_at?: Date;
+    started_at?: Date;
+    finished_at?: Date;
+    last_error?: string;
+    idempotency_key?: string;
+    target_url?: string;
+    unhandled_since?: Date;
+  },
 ): Promise<string> {
+  const row = Object.entries({ type: "noop", state: "queued", max_attempts: 3, ...cols }).filter(([, value]) => value !== undefined);
   const { rows } = await db.query<{ id: string }>(
-    `INSERT INTO jobs (type, queue, state, attempts, max_attempts, worker_id, run_at)
-     VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, now())) RETURNING id`,
-    [
-      cols.type ?? "noop",
-      cols.queue ?? "default",
-      cols.state ?? "queued",
-      cols.attempts ?? 0,
-      cols.max_attempts === undefined ? 3 : cols.max_attempts,
-      cols.worker_id ?? null,
-      cols.run_at ?? null,
-    ],
+    `INSERT INTO jobs (${row.map(([name]) => name).join(", ")})
+     VALUES (${row.map((_, i) => `$${i + 1}`).join(", ")}) RETURNING id`,
+    row.map(([, value]) => value),
   );
   return rows[0]!.id;
 }

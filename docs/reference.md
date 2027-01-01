@@ -5,20 +5,20 @@ step, start with the [integration guide](integration.md).
 
 ## REST API
 
-All routes below are under `/v1` and require `X-API-Key`. Errors are JSON:
-`{"error":{"code":"…","message":"…"}}`.
+All routes below are under `/v1` and require the API key, as `X-API-Key: <key>` or as
+`Authorization: Bearer <key>`. Errors are JSON: `{"error":{"code":"…","message":"…"}}`.
 
 | Method and path | Purpose |
 |---|---|
 | `POST /jobs` | Submit a job (`Idempotency-Key` header supported) |
 | `GET /jobs?state=&type=&queue=&limit=&cursor=` | List jobs (cursor pagination) |
-| `GET /jobs/:id` | Job with attempts and logs |
+| `GET /jobs/:id` | Job with attempts and the newest 500 log lines |
 | `POST /jobs/:id/retry` | Retry a `dead` or `cancelled` job (`extra_attempts`) |
 | `POST /jobs/:id/cancel` | Cancel a job that hasn't started |
 | `GET /dead-letter` · `POST /dead-letter/replay` | Inspect or bulk-replay dead jobs (filter by `type`, `queue`) |
 | `GET /queues` · `POST /queues/:name/pause` · `POST /queues/:name/resume` | Queue depth and pausing |
 | `GET /workers` | Workers and heartbeats |
-| `GET /schedules` · `POST /schedules` | List and create cron schedules |
+| `GET /schedules` · `POST /schedules` | List and create cron schedules (`target_url` for jobs that run in your app) |
 | `GET` · `PATCH` · `DELETE /schedules/:id` | Manage one schedule |
 | `POST /schedules/:id/trigger` · `GET /schedules/preview` | Run now · preview next runs |
 | `GET /targets` · `PUT /targets/:job_type` · `DELETE /targets/:job_type` | HTTP targets |
@@ -35,7 +35,7 @@ Set through environment variables.
 
 | Variable | Default | Used by | Purpose |
 |---|---|---|---|
-| `TASKFLOW_API_KEY` | `dev-secret-key` | API | Key clients send as `X-API-Key` |
+| `TASKFLOW_API_KEY` | `dev-secret-key` | API | The key that apps and AI agents send |
 | `TASKFLOW_SIGNING_SECRET` | `dev-signing-secret-change-me` | coordinator, workers | Signs callbacks and ad-hoc target calls |
 | `ALLOW_PRIVATE_TARGETS` | `false` (`true` in compose) | coordinator, workers | Allow targets and callbacks on private IPs |
 | `DATABASE_URL`, `REDIS_URL` | local compose ports | all | Connections |

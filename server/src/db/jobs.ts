@@ -49,9 +49,16 @@ export interface LogRow {
 export type NewJob = InsertJob;
 
 export interface JobFilter {
+  ids?: string[];
   state?: JobState;
   type?: string;
   queue?: string;
+  /** Words in the type, idempotency key or payload, in any order. It reads every job: about 2 s for a million. */
+  search?: string;
+  /** Text in the last error. */
+  error?: string;
+  /** Leaves out jobs that finished before this time. */
+  finishedAfter?: Date;
 }
 
 export interface Page<T> {
@@ -96,10 +103,11 @@ export interface JobsRepo {
   cancel(id: string): Promise<CancelResult>;
   get(id: string): Promise<JobDetail | null>;
   list(filter: JobFilter, limit: number, cursor?: string): Promise<Page<JobRow>>;
+  count(filter: JobFilter): Promise<number>;
   /** Re-queue a dead/cancelled job, granting `extraAttempts` more attempts. */
   retry(id: string, extraAttempts: number): Promise<RetryResult>;
-  /** Bulk re-queue dead jobs matching the filter. Returns how many were re-queued. */
-  replayDead(filter: Omit<JobFilter, "state">, limit: number, extraAttempts: number): Promise<number>;
+  /** Bulk re-queue dead jobs matching the filter, oldest first. Returns their ids. */
+  replayDead(filter: Omit<JobFilter, "state">, limit: number, extraAttempts: number): Promise<string[]>;
   listWorkers(): Promise<WorkerRow[]>;
 }
 
@@ -108,6 +116,23 @@ function decodeCursor(cursor: string): [string, string] | null {
   const m = /^(\d{1,20})_([0-9a-f-]{36})$/.exec(cursor);
   return m ? [m[1]!, m[2]!] : null;
 }
+
+/** A JobFilter in SQL. It uses $1 to $7, which `filterValues` fills in. */
+const MATCHES_FILTER = `($1::uuid[] IS NULL OR id = ANY($1))
+            AND ($2::text IS NULL OR state = $2)
+            AND ($3::text IS NULL OR type = $3)
+            AND ($4::text IS NULL OR queue = $4)
+            AND ($5::text[] IS NULL OR lower(concat_ws(' ', type, idempotency_key, payload)) LIKE ALL ($5))
+            AND ($6::text IS NULL OR lower(last_error) LIKE $6)
+            AND ($7::timestamptz IS NULL OR finished_at IS NULL OR finished_at > $7)`;
+
+/** The SQL pattern for a text that contains this one, in upper or lower case. */
+const containing = (text: string) => `%${text.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`;
+
+const filterValues = ({ ids, state, type, queue, search, error, finishedAfter }: JobFilter) =>
+  [ids, state, type, queue, search?.split(/\s+/).map(containing), error && containing(error), finishedAfter].map(
+    (value) => value ?? null,
+  );
 
 export function createJobsRepo(db: Db): JobsRepo {
   return {
@@ -155,9 +180,12 @@ export function createJobsRepo(db: Db): JobsRepo {
            FROM job_attempts WHERE job_id = $1 ORDER BY attempt_no`,
           [id],
         ),
+        // The newest lines, because those explain why the job failed (ISSUE-049).
         db.query<LogRow>(
-          `SELECT id, attempt_no, level, message, ts FROM job_logs
-           WHERE job_id = $1 ORDER BY id LIMIT 500`,
+          `SELECT * FROM (
+             SELECT id, attempt_no, level, message, ts FROM job_logs
+              WHERE job_id = $1 ORDER BY id DESC LIMIT 500) newest
+           ORDER BY id`,
           [id],
         ),
       ]);
@@ -169,19 +197,25 @@ export function createJobsRepo(db: Db): JobsRepo {
       const { rows } = await db.query<JobRow & { cursor_us: string }>(
         `SELECT ${JOB_COLUMNS}, (extract(epoch FROM created_at) * 1000000)::bigint::text AS cursor_us
            FROM jobs
-          WHERE ($1::text IS NULL OR state = $1)
-            AND ($2::text IS NULL OR type = $2)
-            AND ($3::text IS NULL OR queue = $3)
-            AND ($4::bigint IS NULL OR (created_at, id) <
-                 ('epoch'::timestamptz + $4::bigint * interval '1 microsecond', $5::uuid))
+          WHERE ${MATCHES_FILTER}
+            AND ($8::bigint IS NULL OR (created_at, id) <
+                 ('epoch'::timestamptz + $8::bigint * interval '1 microsecond', $9::uuid))
           ORDER BY created_at DESC, id DESC
-          LIMIT $6`,
-        [filter.state ?? null, filter.type ?? null, filter.queue ?? null, c?.[0] ?? null, c?.[1] ?? null, limit + 1],
+          LIMIT $10`,
+        [...filterValues(filter), c?.[0] ?? null, c?.[1] ?? null, limit + 1],
       );
       const page = rows.slice(0, limit);
       const last = page[page.length - 1];
       const items = page.map(({ cursor_us: _c, ...job }) => job);
       return { items, nextCursor: rows.length > limit && last ? `${last.cursor_us}_${last.id}` : null };
+    },
+
+    async count(filter) {
+      const { rows } = await db.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM jobs WHERE ${MATCHES_FILTER}`,
+        filterValues(filter),
+      );
+      return rows[0]!.n;
     },
 
     async retry(id, extraAttempts) {
@@ -201,25 +235,24 @@ export function createJobsRepo(db: Db): JobsRepo {
     },
 
     async replayDead(filter, limit, extraAttempts) {
-      const { rowCount } = await db.query(
+      const { rows } = await db.query<{ job_id: string }>(
         `WITH picked AS (
            SELECT id FROM jobs
-            WHERE state = 'dead'
-              AND ($1::text IS NULL OR type = $1)
-              AND ($2::text IS NULL OR queue = $2)
+            WHERE ${MATCHES_FILTER}
             ORDER BY finished_at
-            LIMIT $3
+            LIMIT $8
             FOR UPDATE SKIP LOCKED),
          upd AS (
            UPDATE jobs j SET state = 'queued', run_at = now(), finished_at = NULL, worker_id = NULL,
-                             unhandled_since = NULL, max_attempts = j.attempts + $4
+                             unhandled_since = NULL, max_attempts = j.attempts + $9
              FROM picked WHERE j.id = picked.id
            RETURNING j.id, j.queue, j.run_at)
          INSERT INTO outbox (job_id, queue, target, run_at)
-         SELECT id, queue, 'ready', run_at FROM upd`,
-        [filter.type ?? null, filter.queue ?? null, limit, extraAttempts],
+         SELECT id, queue, 'ready', run_at FROM upd
+         RETURNING job_id`,
+        [...filterValues({ ...filter, state: "dead" }), limit, extraAttempts],
       );
-      return rowCount ?? 0;
+      return rows.map((row) => row.job_id);
     },
 
     async listWorkers() {

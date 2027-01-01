@@ -1,28 +1,23 @@
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Router } from "express";
-import { createMcpServer, type McpDeps } from "../../mcp/tools.js";
-import { HttpError } from "../errors.js";
+import { createMcpServer, type McpDeps } from "../../mcp/server.js";
 
 /**
- * MCP over HTTP, for AI agents. Every request stands alone (no sessions), so any API server can
- * answer it and a restart loses nothing.
+ * MCP over HTTP, for AI agents, in the newest version and in the ones before it. Every request stands alone,
+ * so any API server can answer it and a restart loses nothing.
+ *
+ * The `Origin` header isn't checked. That protects servers without a key from web pages, and here every
+ * request needs the key. A list of allowed origins could only lock an agent out.
  */
 export function mcpRouter(deps: McpDeps): Router {
+  const handler = toNodeHandler(
+    createMcpHandler(() => createMcpServer(deps), {
+      maxSubscriptions: 0, // The list of tools never changes, so there is no news to wait for.
+      onerror: (err) => deps.logger.warn({ err }, "mcp request failed"),
+    }),
+  );
   const r = Router();
-
-  r.post("/", async (req, res) => {
-    const server = createMcpServer(deps);
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    res.on("close", () => void server.close());
-    await server.connect(transport);
-    await transport.handleRequest(req, res, req.body);
-  });
-
-  // GET would open a stream and DELETE would end a session. There are neither.
-  r.all("/", (_req, res) => {
-    res.setHeader("Allow", "POST");
-    throw new HttpError(405, "method_not_allowed", "Use POST");
-  });
-
+  r.all("/", (req, res) => handler(req, res, req.body));
   return r;
 }
