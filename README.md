@@ -163,6 +163,7 @@ curl -X POST https://taskflow.internal/v1/jobs \
 
 Request fields: `type` (required), `payload`, `queue` (`high`/`default`/`low`), `delay_ms` *or*
 `run_at` (ISO-8601), `max_attempts` (1–25), `timeout_s` (1–3600), `target_url`, `callback_url`.
+A request may be up to 1 MB, and a payload up to 200 levels deep.
 
 Send an **`Idempotency-Key`** header so retries never create duplicates:
 - **`202`:** a new job was accepted.
@@ -240,6 +241,9 @@ def send_welcome_email(ctx: JobContext, payload: dict) -> dict:
 
 `ctx` carries `job_id`, `type`, `queue`, `attempt` and `max_attempts`. Use `ctx.job_id` to make
 side effects idempotent.
+
+Results are stored as JSON in Postgres, which has no `NaN` or `Infinity`: they become `null`. Null
+characters become `�`.
 
 Package your handlers on top of TaskFlow's worker image and run as many replicas as you need:
 
@@ -407,6 +411,10 @@ The default for jobs without their own `max_attempts` (and no `@task` setting) i
 | A worker dies *after* Redis was wiped | A Postgres-side sweep finds `running` jobs on workers with stale heartbeats | integration + e2e |
 | Leader coordinator dies | The standby takes over the Postgres advisory lock | chaos suite |
 | API restarted while clients submit | Retries reuse the idempotency key: no lost and no duplicate jobs | chaos suite |
+| A worker freezes (laptop sleep, VM pause) and resumes | The job it was running is recovered; the worker is accepted as alive again | worker tests |
+| API stopped while requests are in progress | It finishes them before it exits (up to 8 s) | unit tests |
+| Database unreachable for a while | The coordinator keeps reconnecting, then picks up what it missed | integration tests |
+| A handler returns or logs something Postgres can't store | The value is cleaned up; the worker keeps running | worker tests |
 | Duplicate ids in Redis | Claims are conditional `UPDATE`s, so duplicates are skipped | worker tests |
 | A job type no running worker can handle | Handed back; dead-lettered with a clear error after the grace period | worker tests |
 | Redis append-only file damaged by an unclean shutdown | Redis repairs it on start and the queues are rebuilt from Postgres | verified by hand ([ISSUE-028](ISSUES.md)), no automated test |

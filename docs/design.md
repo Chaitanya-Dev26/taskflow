@@ -34,7 +34,7 @@ where its limits are. The reasoning behind the main choices is in the
 
 | Table | Purpose |
 |---|---|
-| `jobs` | One row per job: type, queue, payload, state, attempts, limits, `run_at`, `idempotency_key` (unique) + request fingerprint, `target_url`, `callback_url`, result, last error, `request_id`, timestamps |
+| `jobs` | One row per job: type, queue, payload, state, attempts, limits, `run_at`, `idempotency_key` (unique) + request fingerprint, `target_url`, `callback_url`, result, last error, `request_id`, `unhandled_since` (first hand-back), `requeued_at` (last reconciler re-add), timestamps |
 | `job_attempts` | One row per attempt: worker, start/finish, outcome (`succeeded`/`failed`/`timed_out`/`lost`), error, duration |
 | `job_logs` | Lines written by handlers through `ctx.log()` |
 | `outbox` | Ids waiting to be pushed to Redis (`ready` or `delayed`, with `run_at`) |
@@ -117,7 +117,7 @@ connection drops.
 | Reaper | 5 s | For workers whose `tf:alive` key expired: recovers every id in their processing list (see §7) |
 | Postgres sweep | 5 s | Jobs `running` on workers that Postgres considers gone (no row, dead/stopped, or no heartbeat for 60 s) |
 | Epoch check | 1 s | If `tf:epoch` is missing: re-enqueue every `queued`/`retrying`/`scheduled` job, resync pauses, set the epoch |
-| Stale-queue reconciler | 5 min | Re-enqueues jobs due for more than 10 min that haven't started and have no outbox row (partial Redis data loss) |
+| Stale-queue reconciler | 5 min | Re-enqueues jobs due for more than 10 min that haven't started and have no outbox row (partial Redis data loss). Up to 1,000 per queue and run, each job at most once per 10 min; paused queues are skipped |
 | Scheduler | 1 s | Fires due cron schedules (`FOR UPDATE SKIP LOCKED` + unique `sched:<id>:<fire time>` key) |
 | Callbacks | 1 s | Delivers result callbacks, up to 10 attempts |
 | Worker pruning | periodic | Deletes worker rows that stopped or died more than 24 h ago |
@@ -151,10 +151,12 @@ leader observable (`tf_coordinator_is_leader`).
 | Last writes lost from Redis, epoch intact | Reconciler (jobs due > 10 min, not started) | Re-enqueued; duplicates are skipped at claim |
 | Redis append-only file damaged | Redis start script (`redis-check-aof`) | Repaired, `tf:epoch` deleted → full rebuild from Postgres |
 | Leader coordinator dies | Its advisory lock is released with its connection | Standby takes the lock within ~2 s |
-| API restarted during submissions | Client sees an error or timeout | Client retries with the same idempotency key: no loss, no duplicate |
-| Duplicate ids in Redis | Conditional claim | Duplicate skipped |
+| API stopped or restarted during submissions | Requests in progress are finished (up to 8 s); later ones see an error or timeout | Client retries with the same idempotency key: no loss, no duplicate |
+| Duplicate ids in Redis | Conditional claim | Duplicate skipped, and the next id is taken at once |
+| Database unreachable for a while | The relay's LISTEN connection drops | Reconnects every second until it works, then drains the outbox |
+| Result, error or log line Postgres can't store | Cleaned before every write | `NaN`/`Infinity` → `null`, null characters → `�`; the worker keeps running |
 | Job type no running worker can handle | Every worker hands it back | Retried with a hand-back delay growing from 1 s to 5 s; `dead` with a clear error `UNKNOWN_TYPE_GRACE_S` (600 s) after the first hand-back |
-| Handler hangs | `SIGALRM` timeout | Attempt `timed_out`, retried like a failure |
+| Handler hangs | `SIGALRM` timeout (held back while a log line is being written) | Attempt `timed_out`, retried like a failure |
 | HTTP target slow or failing | Timeout / status code | 429, 5xx and network errors retry; other 4xx are permanent |
 
 Each row is exercised by the chaos suite, the integration and worker tests, or the end-to-end
@@ -169,8 +171,8 @@ scripts, except the damaged-AOF repair, which was verified by hand ([ISSUE-028](
   `TASKFLOW_SIGNING_SECRET`. Receivers reject signatures older than 300 s. The same test vector is
   checked in Node and Python.
 - **SSRF protection:** targets and callbacks that resolve to loopback, private, link-local
-  (including the cloud metadata address 169.254.169.254), CGNAT, multicast or reserved addresses
-  are refused unless `ALLOW_PRIVATE_TARGETS=true`. Redirects are not followed. The guard exists
+  (including the cloud metadata address 169.254.169.254), CGNAT, multicast or reserved addresses,
+  also when such an IPv4 address is embedded in an IPv6 one (NAT64, 6to4, Teredo), are refused unless `ALLOW_PRIVATE_TARGETS=true`. Redirects are not followed. The guard exists
   in both the coordinator (callbacks) and the worker (targets).
 - **Dashboard:** the browser talks only to the dashboard's own route handlers; the API key stays
   on the server.

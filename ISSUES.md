@@ -37,17 +37,18 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-030 | 7 | Benchmark method too weak to trust the throughput numbers (raised by you) | ✅ resolved (full run deferred) |
 | ISSUE-031 | 7 | Some Python files were never linted (Grafana generator, shop worker, scripts) | ✅ resolved |
 | ISSUE-032 | 7 | **Build bug:** the example shop's Docker image could no longer be built (`EINTEGRITY` on the SDK tarball) | ✅ resolved |
-| ISSUE-033 | 8 | All TaskFlow containers were stopped from outside (twice) during the README checks | 🔴 open (cause not yet found) |
+| ISSUE-033 | 8 | All TaskFlow containers were stopped from outside (twice) during the README checks | ✅ resolved |
 | ISSUE-034 | 8 | **Bug:** a healthy worker stayed marked `dead` after a freeze, so its longer jobs ran twice | ✅ resolved |
 | ISSUE-035 | 8 | **Bug:** delayed or old jobs were dead-lettered by the first worker that couldn't run them | ✅ resolved |
-| ISSUE-036 | 8 | **Bug:** a result or error Postgres can't store (`NaN`, null character) crashes the worker | 🔴 open |
-| ISSUE-037 | 8 | **Bug:** a timeout that fires inside `ctx.log()` crashes the worker | 🔴 open |
-| ISSUE-038 | 8 | Each cancelled or duplicate id costs a worker up to 200 ms | 🔴 open |
-| ISSUE-039 | 8 | The stale-queue reconciler gets stuck on a large paused queue and piles up duplicate ids | 🔴 open |
-| ISSUE-040 | 8 | The API answers 500 instead of 4xx for bodies over 1 MB and null characters | 🔴 open |
-| ISSUE-041 | 8 | A disabled schedule accepts an invalid cron expression | 🔴 open |
-| ISSUE-042 | 8 | The relay's LISTEN connection is retried only once after it drops | 🔴 open |
-| ISSUE-043 | 8 | Stopping the API can fail a request that is still in progress | 🔴 open |
+| ISSUE-036 | 8 | **Bug:** a result or error Postgres can't store (`NaN`, null character) crashed the worker | ✅ resolved |
+| ISSUE-037 | 8 | **Bug:** a timeout that fired inside `ctx.log()` crashed the worker | ✅ resolved |
+| ISSUE-038 | 8 | Each cancelled or duplicate id cost a worker up to 200 ms | ✅ resolved |
+| ISSUE-039 | 8 | The stale-queue reconciler got stuck on a large backlog or paused queue and piled up duplicate ids | ✅ resolved |
+| ISSUE-040 | 8 | The API answered 500 instead of 4xx for oversized bodies, null characters and other bad requests | ✅ resolved |
+| ISSUE-041 | 8 | A disabled schedule accepted an invalid cron expression | ✅ resolved |
+| ISSUE-042 | 8 | The relay's LISTEN connection was retried only once after it dropped | ✅ resolved |
+| ISSUE-043 | 8 | Stopping the API could fail a request that was still in progress | ✅ resolved |
+| ISSUE-044 | 8 | **Security:** callbacks could reach private addresses hidden inside IPv6 ones | ✅ resolved |
 
 ---
 
@@ -62,6 +63,9 @@ Status: 🔴 open · ✅ resolved
   - Patched versions exist upstream (glob 14.x, minimatch 11.x), so the only fix today would be forcing them with npm `overrides`, a combination node-pg-migrate hasn't tested. Not done without your OK.
   - CI runs `npm audit --omit=dev --audit-level=high` in every Node job: this moderate item stays visible in the log, and any **high/critical** advisory fails the build.
   - The other three packages (SDK, dashboard, shop) have **0 vulnerabilities**.
+- **Resolved (2027-01-01):** `node-pg-migrate` 9.0.1 plus an npm `override` that selects the patched `glob` 15 (and with it `minimatch` 11). `npm audit`: **0 vulnerabilities**.
+  - **Problem while fixing:** updating alone wasn't enough. 9.0.1 pins `glob ~14.0.0`, which the advisories also cover, so the override is still needed. It can be removed once node-pg-migrate allows glob 15.
+  - **Verified:** only the migration tool's own dependencies changed in the lock file; `npm ci`, all server and worker tests, and the migrations up, all 8 down, and up again on a real database.
 
 ## ISSUE-002 — scaffolding wrote to a missing directory ✅
 - **Phase:** 1
@@ -369,7 +373,7 @@ Status: 🔴 open · ✅ resolved
   - the installed SDK is a real directory identical to the built `dist`
 - **Live check (with your OK):** the shop container runs the new image (container image ID = `taskflow-shop:dev` ID `sha256:6c746efc…`). `scripts/e2e_shop.sh` passed **5/5**: signup → welcome email, checkout → invoice with a signed callback, retries with backoff, unsigned requests rejected (401), and the shop's cron report.
 
-## ISSUE-033 — all TaskFlow containers were stopped from outside during the README checks 🔴 open
+## ISSUE-033 — all TaskFlow containers were stopped from outside during the README checks ✅ (not a TaskFlow bug)
 - **Phase:** 8 (verifying the README's Docker examples)
 - **Symptom:**
   - API calls failed with `curl: (7) Failed to connect to localhost port 8080` and `HTTP 000`.
@@ -381,18 +385,22 @@ Status: 🔴 open · ✅ resolved
   - `00:05:01`–`00:05:02` the **unrelated** container `terramind-control-plane` (a local Kubernetes node) is killed (exit 137).
   - `00:05:03` **every** TaskFlow container receives a stop signal and exits **cleanly**: exit `0`, or `143` (= SIGTERM) for the two Next.js apps.
 - **What this rules out:** a crash, out-of-memory kill or TaskFlow bug. Those would show non-zero exits, `OOMKilled`, or only some services stopping. Something outside TaskFlow asked Docker to stop *all* running containers, the unrelated one first.
-- **Root cause:** not established. Candidates to check: a "stop all" action in Docker Desktop, a script or tool from the other project (the Kubernetes container was stopped first), or Docker Desktop's resource-saver or update behaviour.
+- **Root cause (found 2027-01-01 in Docker Desktop's logs on disk, without starting Docker):** the containers were stopped from the **Docker Desktop window**, both times. Times are IST:
+  - First stop, 2026-11-27 23:23:22: the window (`Docker-Desktop/4.78.0 (Mac; arm64; GUI)`) sent `POST /compose/bulk/:action`, and Compose stopped the project's containers.
+  - Second stop, 2026-11-28 00:05:01: a UI action was recorded, then `DockerDesktopUI` stopped the Kubernetes container. Two seconds later the window ran `docker compose --project-name taskflow stop`.
+  - That is what the Stop button does with several rows selected. The logs can't show who clicked it.
+- **Fix:** nothing to fix in TaskFlow. It shut down cleanly, as it should.
 - **Impact:** no data loss (Postgres shut down cleanly; volumes untouched). Two README checks couldn't run (PROGRESS.md, Phase 8, open task 1).
-- **Current state:** at your request Docker Desktop was **quit** (verified: no Docker processes left, engine stopped) and won't be reopened without your OK.
-- **Next steps (when Docker is reopened, with your OK):**
-  1. Ask you whether you stopped the containers yourself.
-  2. Read Docker Desktop's host logs around those times.
-  3. Watch `docker events` while the stack is idle to see whether it happens again and what precedes it.
+- **Current state:** Docker Desktop is closed and won't be reopened without your OK. The two README checks are still to be done (PROGRESS.md, Phase 8, open task 1).
 
 ---
 
-> ISSUE-034 to ISSUE-043 were found in a full code review on 2026-12-30. Each was reproduced on
-> throwaway copies of Postgres and Redis (an in-memory stand-in), without Docker.
+> ISSUE-034 to ISSUE-044 were found in a full code review on 2026-12-30 and fixed by 2027-01-01.
+>
+> - Each was reproduced first, then fixed with tests that fail on the old code (ISSUE-043's reproduction is a load test), then compared old against new with real processes.
+> - Everything ran on a throwaway Postgres 14 and an in-memory Redis stand-in, **without Docker**. The Docker stack, the chaos suite and CI have not run on these changes yet.
+> - Final state: pytest 95/95, vitest 118/118, tsc, ruff and mypy clean.
+> - Problems with the test setup itself are listed [at the end](#problems-with-the-test-setup-while-fixing-issue-034-to-issue-044).
 
 ## ISSUE-034 — a healthy worker stayed marked `dead` after a freeze ✅ (real reliability bug)
 - **Phase:** 8 (code review); the cause dates from Phase 2, the impact from the Phase 4 sweep
@@ -407,7 +415,7 @@ Status: 🔴 open · ✅ resolved
 - **Verified:**
   - 4 new tests; 3 failed before the fix, and the fourth guards the `stopped` case. pytest 66/66, vitest 93/93, ruff and mypy clean.
   - Real coordinator and worker processes, worker frozen with `SIGSTOP`, then given an 8 s job while a second worker was idle. Before: started **twice** (`lost`, then `succeeded`). After: started **once**. The same with the row pruned during the freeze.
-  - Not yet run on the Docker stack.
+- **Problem while fixing:** the fix first covered only the `dead` status. Checking who else touches worker rows showed the 24 h pruning, which led to the second path above, and to its own test.
 - **What remains (by design):** a job that was running *during* the freeze is still recovered and may run twice. That is the documented at-least-once case.
 
 ## ISSUE-035 — delayed or old jobs were dead-lettered by the first worker that couldn't run them ✅ (real reliability bug)
@@ -422,42 +430,106 @@ Status: 🔴 open · ✅ resolved
   - Real API, coordinator and workers, grace period shortened to 4 s. A job delayed by 5 s and first seen by the wrong worker: before `dead`, after `succeeded` once the right worker started. A type nobody handles still ends `dead`.
   - 10 dead jobs replayed with two wrong workers and one right one: before 8 succeeded and 2 died on first pickup; after 10 of 10 succeeded.
   - The migration was run down and up again on a database holding jobs.
-  - Not yet run on the Docker stack.
+- **Problems while fixing:**
+  - *Two existing tests encoded the bug:* they made a job an hour old and expected `dead` on first pickup. They now age `unhandled_since` instead.
+  - *A replayed job still ended `dead` in the real-process check.* The timestamps showed the fix working (handed back for 5 s instead of dying at once), but the check's 4 s grace period ran out while the two wrong workers kept winning the race. Repeated with 10 jobs and grace periods of 4 s and 15 s: 10 of 10 succeeded both times.
 - **What remains (by design):** wrong workers can still win the race for a job several times in a row, so a grace period of only a few seconds can run out although a capable worker exists. This happened once in testing at 4 s; the default is 600 s.
 
-## ISSUE-036 — a result or error Postgres can't store crashes the worker 🔴 open
-- **Symptom:** a handler returning `NaN`, or a result or error text containing a null character, stops the worker process. The job stays `running` until the reaper recovers it, then does the same to the next worker. An HTTP target can trigger it with its response.
-- **Root cause:** `to_jsonable()` accepts values that Python can serialise but Postgres `jsonb`/`text` rejects, and the outcome is written outside the handler's error handling.
-- **Plan:** clean or reject such values before writing, and record a normal job failure instead of crashing.
+## ISSUE-036 — a result or error Postgres can't store crashed the worker ✅ (real reliability bug)
+- **Phase:** 8 (code review); dates from Phase 1
+- **Symptom:** a handler returning `NaN`, or a result, error text or log line containing a null character, stopped the worker process. The job stayed `running` until the reaper recovered it, then did the same to the next worker. An HTTP target could trigger it with its response (`{"score": NaN}`).
+- **Root cause:** `to_jsonable()` accepted everything Python can serialise, which is more than Postgres accepts. The outcome is written outside the handler's error handling, so a rejected value looked like a database failure.
+- **Fix** (new module `worker/taskflow_worker/storable.py`, applied where the worker writes to Postgres):
+  1. `NaN` and `Infinity` become `null`, as in JavaScript. Null characters and broken emoji halves become `�`.
+  2. A result that can't be serialised at all is stored as `{"repr": "…"}`.
+  3. If Postgres still rejects a result, the job stays `succeeded` and stores the reason. Failing it would do the work a second time.
+- **Problems while fixing:**
+  - *More crash paths than first reported:* writing the tests turned up integers over 4,300 digits, very deep nesting, and exceptions whose own `__str__` fails. All are covered now.
+  - *The test run printed nothing at all:* the output contained null characters, so `grep` treated it as a binary file and hid it. pytest itself was fine; fixed with `grep -a`.
+- **Verified:** 14 new tests, 13 failed before. Real worker: 4 of 4 cases crashed before, 0 of 4 after.
 
-## ISSUE-037 — a timeout that fires inside `ctx.log()` crashes the worker 🔴 open
-- **Symptom:** 4 of 5 runs of a handler that logs constantly ended in `another command is already in progress` instead of `timed_out`.
-- **Root cause:** `SIGALRM` interrupts the database call that writes the log line, leaving the shared connection mid-query.
-- **Plan:** hold the timeout back while a log line is being written, or give logs their own connection.
+## ISSUE-037 — a timeout that fired inside `ctx.log()` crashed the worker ✅ (real reliability bug)
+- **Phase:** 8 (code review); dates from Phase 2
+- **Symptom:** a handler that logs a lot and then times out ended in `another command is already in progress`, and the worker exited instead of recording `timed_out`.
+- **Root cause:** `SIGALRM` interrupted the database call that writes the log line. That left the worker's only connection in the middle of a query, so its next query failed.
+- **Fix:** `hold_timeout()` in `timeouts.py`. A timeout that fires while a log line is being written waits until the line is saved, then stops the handler. Every other timeout is still immediate.
+- **Problems while fixing:**
+  - *The failure was random* (4 of 5 runs in the review), which makes a poor test. The test now makes the log write take 1.3 s with a 1 s timeout, so the timeout always lands inside it.
+  - *Handlers may log from their own threads.* Holding the timeout there would have delivered it to the wrong thread, so only the main thread can hold it. This has its own test.
+- **Verified:** 3 new tests. Real worker, 5 runs each: 5 crashes before, 0 after, with all 5 jobs recorded as timed out.
+- **What remains:** while a log line is being written the time limit isn't enforced, so a hanging database also delays the timeout.
 
-## ISSUE-038 — each cancelled or duplicate id costs a worker up to 200 ms 🔴 open
-- **Symptom:** 60 cancelled ids ahead of one real job delayed it by 11.7 s with one worker.
-- **Root cause:** a side effect of the ISSUE-024 fix: skipping an id counts as "not useful", so the worker backs off as if the queue were empty.
-- **Plan:** back off only after handing a job back, not after skipping an id.
+## ISSUE-038 — each cancelled or duplicate id cost a worker up to 200 ms ✅
+- **Phase:** 8 (code review); introduced by the ISSUE-024 fix
+- **Symptom:** 60 cancelled ids ahead of one real job delayed it by 11.6 s with one worker.
+- **Root cause:** the loop knew only "useful work" or "not useful". Skipping an id was "not useful", so the worker backed off as if the queue were empty.
+- **Fix:** three outcomes instead of two (`RAN`, `HANDED_BACK`, `SKIPPED`). A skipped id is gone for good, so the worker takes the next one at once. Handing a job back still slows the worker down, because that job comes back.
+- **Problem while fixing:** this is the same line that fixed ISSUE-024, so a careless change would have brought that bug back. Its test now checks all three outcomes, and the mixed-worker check was repeated on the final code: 10 of 10 jobs reached the right worker.
+- **Verified:** 1 new test (3.3 s before, limit 1.5 s). Real worker with 60 cancelled ids: **11.61 s before, 0.05 s after**.
 
-## ISSUE-039 — the reconciler gets stuck on a large paused queue 🔴 open
+## ISSUE-039 — the reconciler got stuck on a large backlog or a paused queue ✅ (real reliability bug)
+- **Phase:** 8 (code review); dates from Phase 4
 - **Symptom:** with 1,000 old jobs waiting in one queue, a lost job in another queue was never rescued, and every run added 1,000 duplicate ids to Redis.
-- **Root cause:** it always takes the 1,000 oldest waiting jobs, paused queues included.
-- **Plan:** skip paused queues, and don't re-add the same jobs on every run.
+- **Root cause:** every run took the 1,000 oldest waiting jobs overall, paused queues included. Those were the same jobs each time.
+- **Fix:**
+  1. Paused queues are skipped. Their jobs are picked up again after a resume.
+  2. The limit of 1,000 applies per queue, so a backlog in one queue can't hide a lost job in another.
+  3. A new column, `jobs.requeued_at`, records when a job was last re-added, so the next run continues with the following jobs.
+- **Problem while fixing:** sorting by `run_at` alone and skipping recently re-added jobs looks right, but once those jobs become eligible again they go back to the front, and a long backlog never gets past them. Sorting by whichever is later, `run_at` or `requeued_at`, makes every job take its turn.
+- **Cost:** about 0.35 s per run with 300,000 waiting jobs (before: about 5 ms). It runs every 5 minutes.
+- **Verified:** 3 new tests. In the original scenario, the lost job was re-queued in the first run, and the list stayed at 1,000 ids over 3 runs (before: 1,000 → 2,000 → 3,000).
+- **What remains (by design):** a job that waits longer than 10 minutes in a busy queue still gets a duplicate id, at most one every 10 minutes. Duplicates are skipped at claim time, and since ISSUE-038 they cost almost nothing.
 
-## ISSUE-040 — the API answers 500 instead of 4xx for some bad requests 🔴 open
-- **Symptom:** a body over 1 MB, or `\u0000` in a payload, returns `500 internal_error`. The SDKs retry 5xx, so they resend a request that can never work.
-- **Plan:** return 413 for oversized bodies and 400 for null characters.
+## ISSUE-040 — the API answered 500 instead of 4xx for bad requests ✅
+- **Phase:** 8 (code review); dates from Phase 1
+- **Symptom:** a body over 1 MB, or `\u0000` in a payload, returned `500 internal_error`. The SDKs retry 5xx, so they resent a request that can never work.
+- **Root cause:** the error handler knew only one of the errors that Express and its body parser can raise, and none of Postgres' "can't store this text" errors.
+- **Fix:** `413 payload_too_large` for big bodies, `400 invalid_text` for null characters and broken emoji, and the correct 4xx for other client mistakes.
+- **Problem while fixing:** the tests showed three more requests that returned 500: an unknown charset, a malformed URL (`/v1/jobs/%ff`), and a payload nested 100,000 levels deep. The last one overflowed the stack, so payloads are now limited to 200 levels. That check goes level by level, because a recursive one would overflow too.
+- **Verified:** 7 new tests, all returned 500 before. Same result against the real API.
 
-## ISSUE-041 — a disabled schedule accepts an invalid cron expression 🔴 open
-- **Symptom:** `POST /v1/schedules` with `"cron_expr": "not a cron at all", "enabled": false` returns 201. The error only appears when someone enables it.
-- **Plan:** always validate the expression and time zone.
+## ISSUE-041 — a disabled schedule accepted an invalid cron expression ✅
+- **Phase:** 8 (code review); dates from Phase 3
+- **Symptom:** `POST /v1/schedules` with `"cron_expr": "not a cron at all", "enabled": false` returned 201. The error appeared only when someone enabled it.
+- **Root cause:** the expression was checked only as a side effect of calculating the next run, which disabled schedules skip.
+- **Fix:** the expression and time zone are always checked when a schedule is created, and whenever either is changed.
+- **Problem while fixing:** checking on *every* update would have locked users out of schedules already saved with a bad expression: they couldn't even rename them. The check runs only when the timing changes or the schedule is switched on. This has its own test.
+- **Verified:** 2 new tests. Real API: 201 before, 400 after.
 
-## ISSUE-042 — the relay's LISTEN connection is retried only once 🔴 open
-- **Symptom:** after a database interruption longer than about 1 s, the LISTEN connection never came back. New jobs then wait for the 500 ms poll instead of about 6 ms, until the coordinator restarts.
-- **Plan:** keep retrying until it reconnects.
+## ISSUE-042 — the relay's LISTEN connection was retried only once ✅
+- **Phase:** 8 (code review); dates from Phase 1
+- **Symptom:** after a database interruption longer than about 1 s, the LISTEN connection never came back. New jobs then waited for the 500 ms poll instead of a few ms, until the coordinator restarted.
+- **Root cause:** one reconnect attempt after 1 s, with its error ignored.
+- **Fix:** retry every second until it works, then immediately pick up what was inserted in the meantime. A failed attempt closes its connection, a connection that ends without an error is noticed too, and connecting gives up after 5 s instead of hanging.
+- **Problem while fixing:** the test database can't be switched off, because the other tests use it. The test sends only the relay's connection through a small proxy that it can cut and restore.
+- **Verified:** 1 new test, failed before. Real relay with the database refusing connections for 2.5 s: 0 listeners afterwards before the fix, 1 after.
 
-## ISSUE-043 — stopping the API can fail a request in progress 🔴 open
-- **Symptom:** `SIGTERM` under load returned one `500` among about 3,900 accepted requests. The SDKs' retries hide it.
-- **Root cause:** shutdown closes the database pool without waiting for open requests to finish.
-- **Plan:** wait for the HTTP server to close before closing the pool.
+## ISSUE-043 — stopping the API could fail requests in progress ✅
+- **Phase:** 8 (code review); dates from Phase 1
+- **Symptom:** `SIGTERM` under load returned `500` to some requests and cut others off without an answer.
+- **Root cause:** shutdown closed the database pool without waiting for open requests.
+- **Fix:** new `createDrain()` in `server/src/api/shutdown.ts`. The API stops accepting connections, finishes every open request, and only then closes the database. It waits at most 8 s, because Docker kills a container after 10 s.
+- **Problems while fixing:**
+  - *`server.close()` alone isn't enough:* a busy keep-alive connection stays open and keeps sending requests. Answers sent during shutdown now carry `Connection: close`.
+  - *5 to 8 connections per stop were still reset.* To find out whether accepted jobs were affected, the answers clients received were compared with the jobs in the database: 28,320 of each over 8 stops. The resets were connections the API had never seen, which the SDKs retry.
+- **Verified:** 2 new tests. Real API under load from 32 clients, 4 stops each: **34 × HTTP 500 before, 0 after**.
+
+## ISSUE-044 — callbacks could reach private addresses hidden inside IPv6 ones ✅ (security)
+- **Phase:** 8 (code review); dates from Phase 5
+- **Symptom:** the coordinator's SSRF guard blocked `127.0.0.1` and `::ffff:127.0.0.1`, but allowed the same address written as `64:ff9b::7f00:1` (NAT64) or `2002:7f00:1::` (6to4).
+- **Impact:** only on networks that route these forms, where a callback URL could have reached an internal service.
+- **Root cause:** the block list had no entries for the IPv6 ranges that carry an IPv4 address.
+- **Fix:** every blocked IPv4 range is now blocked in its NAT64 form too. 6to4, Teredo, local NAT64 and IPv4-compatible addresses are blocked entirely.
+- **Problem while fixing:** blocking all of NAT64 would have been simpler, but on IPv6-only networks that is how *public* IPv4 addresses are reached, so callbacks there would have stopped working. Only the private ones are blocked, and a test covers both cases.
+- **Verified:** the same 8 new addresses are tested in Node (6 failed before) and in Python, whose guard already blocked them, plus one public NAT64 address in Node.
+- **What remains:** the Python guard for HTTP targets blocks *all* NAT64 addresses. That is safe, but HTTP targets may not work on IPv6-only networks.
+
+## Problems with the test setup while fixing ISSUE-034 to ISSUE-044
+None of these were TaskFlow bugs, but each could have given a wrong result.
+
+| Problem | How it was noticed | Solution |
+|---|---|---|
+| The temporary Postgres didn't start, because its old data folder was still there. The tests were **skipped**, which looks a lot like passing. | `25 skipped` in the output | The start script now always creates a fresh database and stops on any error |
+| The in-memory Redis doesn't know the `QUIT` command, so 8 test files were reported as failed although every test in them passed | All tests green, files red | The test copies close the connection with `disconnect()`; the repository's tests are unchanged |
+| Two Python test groups tried to create the same database at the same moment | 22 setup errors, gone on a second run | Each group has its own database, created beforehand |
+| Null characters in test output made `grep` hide everything | An empty result where failures were expected | `grep -a` |

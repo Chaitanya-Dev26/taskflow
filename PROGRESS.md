@@ -437,8 +437,11 @@ Started: 2026-11-27 · **Not completed:** the open tasks below are planned but n
 | 4 | **Deploy a live demo** | One small Linux VPS running `docker compose` with secrets set, HTTPS through a reverse proxy, only the dashboard (read-only) and the API exposed, Postgres/Redis/Grafana private. | Your permission: costs money, needs an account |
 | 5 | **Demo GIF and 2–3 min video** | Script: submit jobs → dashboard → kill a worker and wipe Redis live → every job still completes → Grafana → the shop integration. Record with screen capture; add the GIF to the README. | Docker open; you record or approve the recording |
 | 6 | **Full benchmark run** (from ISSUE-030) | `caffeinate -i worker/.venv/bin/python bench/run.py` (~1.5 h) on a more powerful machine, quiet, ≥ 20 GB free disk; regenerates `docs/benchmarks.md`. | A more powerful machine |
-| 7 | **Push the pending commits** | Local commits not yet on GitHub (the PROGRESS update from Phase 7 and this phase's docs). Push, then watch CI. | Your OK |
-| 8 | **ISSUE-001 decision** | Either keep the accepted risk (moderate advisory in the migration tool, no upstream fix) or force patched `glob`/`minimatch` with npm `overrides` and re-run all tests. | Your decision |
+| 7 | **Push the pending commits** | Local commits not yet on GitHub: this phase's docs on `main`, and the review fixes on `fix/review-2026-12-30`. Push, then watch CI. | Your OK |
+| 8 | ~~ISSUE-001 decision~~ | ✅ Done 2027-01-01: patched `glob`/`minimatch` through an npm `override`, all tests re-run. | – |
 
-**Issues this phase:** ISSUE-033 🔴 open (containers stopped during README checks). A code review on
-2026-12-30 added ISSUE-034 to ISSUE-043: ISSUE-034 and 035 ✅ fixed, 036–043 🔴 open.
+**Issues this phase:** none open.
+- **ISSUE-033** ✅ the containers were stopped from the Docker Desktop window; not a TaskFlow bug.
+- **ISSUE-034 to ISSUE-044** ✅ found in a code review on 2026-12-30, all fixed by 2027-01-01 on the branch `fix/review-2026-12-30`. pytest 95/95, vitest 118/118. Two new migrations (`unhandled_since`, `requeued_at`).
+- **ISSUE-001** ✅ `npm audit` is clean.
+- **Still to do for these fixes:** run the Docker stack, the chaos suite and CI on the branch.
