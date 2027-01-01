@@ -165,6 +165,40 @@ default) of the first hand-back.
 
 ## Step 3b: Run jobs inside your own app (HTTP target mode)
 
+### The short way, in TypeScript or JavaScript
+
+Write your jobs as functions and connect them once. TaskFlow calls your app for every job:
+
+```ts
+// lib/taskflow.ts
+import { createTaskFlow, PermanentError } from "@taskflow/client";
+
+export const taskflow = createTaskFlow({
+  jobs: {
+    create_invoice: async ({ orderId }: { orderId: string }) => {
+      const order = await findOrder(orderId);
+      if (!order) throw new PermanentError("unknown order"); // don't try again
+      return createInvoice(order); // any other error: tried again
+    },
+  },
+});
+
+// Next.js: app/api/taskflow/route.ts
+export const POST = taskflow.handler;
+
+// Express: before express.json()
+app.post("/api/taskflow", taskflow.nodeHandler);
+
+// Anywhere on the server. The same job with the same key is only accepted once.
+await taskflow.run("create_invoice", { orderId }, { key: paymentId });
+```
+
+It reads `TASKFLOW_URL`, `TASKFLOW_API_KEY`, `TASKFLOW_SIGNING_SECRET` and `APP_URL`, your app's address as TaskFlow
+reaches it. Each can also be passed to `createTaskFlow`. A job's second parameter holds its `id`, `attempt` and
+`maxAttempts`. In rare cases a job runs twice, so check first whether its work was already done.
+
+### The long way, for any language
+
 Point a job type at an endpoint in your app. Registering returns a **per-target signing secret**,
 shown only when the target is created or its secret is rotated:
 
