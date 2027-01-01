@@ -440,7 +440,7 @@ Started: 2026-11-27 · **Not completed:** the open tasks below are planned but n
 | 4 | **Deploy a live demo** | One small Linux VPS running `docker compose` with secrets set, HTTPS through a reverse proxy, only the dashboard (read-only) and the API exposed, Postgres/Redis/Grafana private. | Your permission: costs money, needs an account |
 | 5 | **Demo GIF and 2–3 min video** | Script: submit jobs → dashboard → kill a worker and wipe Redis live → every job still completes → Grafana → the shop integration. Record with screen capture; add the GIF to the README. | Docker open; you record or approve the recording |
 | 6 | **Full benchmark run** (from ISSUE-030) | `caffeinate -i worker/.venv/bin/python bench/run.py` (~1.5 h) on a more powerful machine, quiet, ≥ 20 GB free disk; regenerates `docs/benchmarks.md`. | A more powerful machine |
-| 7 | ~~Push the pending commits~~ | ✅ Done 2027-01-01: pushed as `fix/review-2026-12-30`, CI green. Merging it into `main` is still open. | Your OK |
+| 7 | ~~Push the pending commits~~ | ✅ Done 2027-01-01: pushed as `fix/review-2026-12-30`, CI green, then merged into `main`. | – |
 | 8 | ~~ISSUE-001 decision~~ | ✅ Done 2027-01-01: patched `glob`/`minimatch` through an npm `override`, all tests re-run. | – |
 
 **Issues this phase:** none open.
