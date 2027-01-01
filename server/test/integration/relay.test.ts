@@ -1,3 +1,4 @@
+import net from "node:net";
 import { Redis } from "ioredis";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { OutboxRelay } from "../../src/coordinator/relay.js";
@@ -78,4 +79,53 @@ describe("OutboxRelay", () => {
       await r.stop();
     }
   });
+
+  it("gets LISTEN/NOTIFY back after the database was unreachable for a while (ISSUE-042)", async () => {
+    // The relay's LISTEN connection goes through a proxy that this test can cut.
+    const target = new URL(TEST_DB_URL);
+    const sockets = new Set<net.Socket>();
+    let down = false;
+    const proxy = net.createServer((client) => {
+      if (down) return client.destroy();
+      const upstream = net.connect(Number(target.port || 5432), target.hostname);
+      for (const s of [client, upstream]) {
+        sockets.add(s);
+        s.on("error", () => {});
+        s.on("close", () => (client.destroy(), upstream.destroy(), sockets.delete(s)));
+      }
+      client.pipe(upstream).pipe(client);
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const proxied = new URL(TEST_DB_URL);
+    proxied.hostname = "127.0.0.1";
+    proxied.port = String((proxy.address() as net.AddressInfo).port);
+
+    const r = new OutboxRelay(db, redis, proxied.toString(), logger, { pollMs: 60_000, batchSize: 100 });
+    const depth = () => redis.llen(keys.queue("default"));
+    const waitForDepth = async (n: number, ms: number) => {
+      for (const end = Date.now() + ms; Date.now() < end && (await depth()) < n; ) await new Promise((res) => setTimeout(res, 20));
+      return depth();
+    };
+    const submit = () => createJobsRepo(db).create({ type: "noop", queue: "default", payload: {} });
+    await r.start();
+    try {
+      await submit();
+      expect(await waitForDepth(1, 2000)).toBe(1);
+
+      down = true;
+      for (const s of sockets) s.destroy();
+      await submit(); // nobody is listening
+      await new Promise((res) => setTimeout(res, 1500)); // longer than the first reconnect attempt
+      expect(await depth()).toBe(1);
+
+      down = false;
+      expect(await waitForDepth(2, 3000)).toBe(2); // catches up as soon as it is back
+      await submit();
+      expect(await waitForDepth(3, 1000)).toBe(3); // and NOTIFY works again
+    } finally {
+      await r.stop();
+      for (const s of sockets) s.destroy();
+      await new Promise((resolve) => proxy.close(resolve));
+    }
+  }, 15_000);
 });

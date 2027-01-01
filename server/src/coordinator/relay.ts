@@ -5,6 +5,8 @@ import type { Redis } from "../redis/client.js";
 import { outboxRelayed } from "../lib/metrics.js";
 import { delayedMember, keys } from "../redis/keys.js";
 
+const RECONNECT_MS = 1000;
+
 interface OutboxRow {
   id: string;
   job_id: string;
@@ -59,16 +61,46 @@ export class OutboxRelay {
 
   /** LISTEN for inserts so jobs reach Redis in ~ms instead of waiting for the poll. */
   private async listen(): Promise<void> {
-    const client = new pg.Client({ connectionString: this.databaseUrl });
-    client.on("notification", () => void this.trigger());
-    client.on("error", (err) => {
-      this.logger.warn({ err }, "relay LISTEN connection lost; falling back to polling and reconnecting");
-      this.listener = null;
-      if (!this.stopped) setTimeout(() => void this.listen().catch(() => {}), 1000);
+    const client = new pg.Client({
+      connectionString: this.databaseUrl,
+      connectionTimeoutMillis: 5000,
+      keepAlive: true,
     });
-    await client.connect();
-    await client.query("LISTEN tf_outbox");
-    this.listener = client;
+    client.on("notification", () => void this.trigger());
+    client.on("error", (err) => this.onListenerLost(client, err));
+    client.on("end", () => this.onListenerLost(client));
+    try {
+      await client.connect();
+      await client.query("LISTEN tf_outbox");
+    } catch (err) {
+      void client.end().catch(() => {});
+      throw err;
+    }
+    if (this.stopped) void client.end().catch(() => {});
+    else this.listener = client;
+  }
+
+  private onListenerLost(client: pg.Client, err?: Error): void {
+    if (this.stopped || this.listener !== client) return; // still connecting, or already handled
+    this.listener = null;
+    this.logger.warn({ err }, "relay LISTEN connection lost; falling back to polling and reconnecting");
+    void this.reconnect();
+  }
+
+  /** Keeps trying until LISTEN works again: the database may be away for minutes (ISSUE-042). */
+  private async reconnect(): Promise<void> {
+    while (!this.stopped) {
+      await new Promise((resolve) => setTimeout(resolve, RECONNECT_MS));
+      if (this.stopped) return;
+      try {
+        await this.listen();
+        this.logger.info("relay LISTEN connection restored");
+        void this.trigger(); // pick up what was inserted while nobody was listening
+        return;
+      } catch (err) {
+        this.logger.debug({ err }, "relay can't LISTEN yet; will retry");
+      }
+    }
   }
 
   /** Coalesce triggers: never run two drains at once, but don't miss a wake-up either. */
