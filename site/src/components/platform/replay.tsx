@@ -33,9 +33,8 @@ export function Replay() {
             type="button"
             disabled={tick > 0}
             onClick={() => setTick(1)}
-            className="relative flex h-8 items-center gap-2 rounded-lg bg-foreground px-3 text-xs font-medium text-background transition-[opacity,scale] active:scale-95 disabled:opacity-40"
+            className="flex h-8 items-center gap-2 rounded-lg bg-foreground px-3 text-xs font-medium text-background transition-[opacity,scale] active:scale-95 disabled:opacity-40"
           >
-            {tick === 0 && <span aria-hidden className="ripple pointer-events-none absolute inset-0 rounded-lg border border-foreground [--grow:1.24_1.9]" />}
             <RotateCcw className={cn("size-3.5", tick > 0 && left > 0 && "motion-safe:animate-spin [animation-direction:reverse]")} aria-hidden />
             Replay all {FAILED}
           </button>

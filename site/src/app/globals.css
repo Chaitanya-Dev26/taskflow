@@ -157,10 +157,6 @@ body {
   from { clip-path: inset(0 100% 0 0); }
   to { clip-path: inset(0); }
 }
-@keyframes ripple {
-  from { opacity: 0.9; scale: 1; }
-  70%, to { opacity: 0; scale: var(--grow, 1.9); }
-}
 
 /* Motion is an extra: without it, everything is already in its final place. */
 @media (prefers-reduced-motion: no-preference) {
@@ -170,10 +166,6 @@ body {
   .jolt { animation: jolt 0.35s ease-out; }
   .flow { animation: flow 0.9s linear infinite; }
   .stream { animation: stream var(--speed) linear infinite; }
-  .ripple { animation: ripple 2.2s ease-out infinite; }
   .travel { animation: travel 1s cubic-bezier(0.4, 0, 0.6, 1) both; }
   .bar { animation: grow 0.5s cubic-bezier(0.3, 0.7, 0.2, 1) backwards; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ripple { display: none; }
 }

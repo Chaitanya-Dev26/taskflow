@@ -151,8 +151,7 @@ function Approval({ decision, decide }: { decision: Decision | null; decide: (de
                 </span>
               ) : (
                 <>
-                  <Button size="sm" variant="primary" onClick={() => decide("approved")} className="relative">
-                    <span aria-hidden className="ripple pointer-events-none absolute inset-0 rounded-lg border border-foreground [--grow:1.35_1.8]" />
+                  <Button size="sm" variant="primary" onClick={() => decide("approved")}>
                     Approve
                   </Button>
                   <Button size="sm" onClick={() => decide("declined")}>
