@@ -11,6 +11,33 @@ from types import FrameType
 from .errors import JobTimeout
 
 
+class _Hold:
+    """Whether the main thread is inside `hold_timeout()`, and the timeout that fired meanwhile."""
+
+    depth = 0
+    fired: JobTimeout | None = None
+
+
+@contextmanager
+def hold_timeout() -> Iterator[None]:
+    """Delay a JobTimeout until this block ends, for work that must not be cut off half-way.
+
+    Interrupting a query would leave its database connection unusable (ISSUE-037). Keep the
+    block short: the time limit isn't enforced while it runs.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield  # the alarm is only ever delivered to the main thread
+        return
+    _Hold.depth += 1
+    try:
+        yield
+    finally:
+        _Hold.depth -= 1
+        if _Hold.depth == 0 and (fired := _Hold.fired) is not None:
+            _Hold.fired = None
+            raise fired
+
+
 @contextmanager
 def time_limit(seconds: float) -> Iterator[bool]:
     """Raise JobTimeout in the current (main) thread after `seconds`.
@@ -24,7 +51,11 @@ def time_limit(seconds: float) -> Iterator[bool]:
         return
 
     def _raise(signum: int, frame: FrameType | None) -> None:
-        raise JobTimeout(f"exceeded timeout of {seconds:g}s")
+        timeout = JobTimeout(f"exceeded timeout of {seconds:g}s")
+        if _Hold.depth > 0:
+            _Hold.fired = timeout
+            return
+        raise timeout
 
     previous = signal.signal(signal.SIGALRM, _raise)
     signal.setitimer(signal.ITIMER_REAL, seconds)

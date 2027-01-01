@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -10,11 +11,12 @@ import pytest
 import redis
 
 from taskflow_worker.context import JobContext
-from taskflow_worker.errors import PermanentError
+from taskflow_worker.errors import JobTimeout, PermanentError
 from taskflow_worker.heartbeat import Heartbeat
 from taskflow_worker.registry import Registry
 from taskflow_worker.runtime import Worker
 from taskflow_worker.store import Store
+from taskflow_worker.timeouts import hold_timeout, time_limit
 
 from .conftest import TEST_DB_URL, add
 
@@ -110,6 +112,72 @@ def test_timeout_interrupts_handler_and_records_timed_out(
     [(state, err)] = fetch(db, "SELECT state, last_error FROM jobs WHERE id = %s", jid)
     assert state == "dead" and err.startswith("JobTimeout")
     assert fetch(db, "SELECT outcome FROM job_attempts WHERE job_id = %s", jid) == [("timed_out",)]
+
+
+def test_timeout_during_a_log_write_is_recorded_and_the_worker_survives(
+    worker: Worker,
+    db: psycopg.Connection[Any],
+    r: redis.Redis,
+    registry: Registry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ISSUE-037: the alarm used to interrupt the INSERT and leave the connection unusable."""
+    add_log = worker.store.add_log
+
+    def slow_add_log(*args: Any) -> None:
+        worker.store.conn.execute("SELECT pg_sleep(1.3)")  # the 1 s timeout fires in here
+        add_log(*args)
+
+    monkeypatch.setattr(worker.store, "add_log", slow_add_log)
+    after_log: list[str] = []
+
+    def chatty(ctx: JobContext, payload: dict[str, Any]) -> None:
+        ctx.log("step 1")
+        after_log.append("kept running")
+
+    add(registry, "chatty", chatty)
+    jid = insert_job(db, "chatty", max_attempts=1, timeout_s=1)
+    r.lpush("tf:q:default", jid)
+    worker.run_once()
+
+    [(state, err)] = fetch(db, "SELECT state, last_error FROM jobs WHERE id = %s", jid)
+    assert state == "dead" and err.startswith("JobTimeout")
+    assert fetch(db, "SELECT message FROM job_logs WHERE job_id = %s", jid) == [("step 1",)]
+    assert after_log == [], "the handler must stop as soon as the log line is written"
+
+
+def test_hold_timeout_only_delays_a_timeout_that_fires_inside_it() -> None:
+    steps: list[str] = []
+    with pytest.raises(JobTimeout), time_limit(0.1):
+        with hold_timeout():
+            time.sleep(0.2)
+            steps.append("held block finished")
+        steps.append("never reached")
+    assert steps == ["held block finished"]
+
+    with pytest.raises(JobTimeout), time_limit(0.1):
+        with hold_timeout():
+            pass
+        time.sleep(5)  # a later timeout is raised at once, as before
+
+
+def test_hold_timeout_in_another_thread_does_not_delay_the_main_thread() -> None:
+    release = threading.Event()
+
+    def hold() -> None:
+        with hold_timeout():
+            release.wait(5)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(JobTimeout), time_limit(0.1):
+            time.sleep(5)
+        assert time.monotonic() - started < 2
+    finally:
+        release.set()
+        thread.join()
 
 
 def test_completion_is_fenced_when_job_was_reassigned(

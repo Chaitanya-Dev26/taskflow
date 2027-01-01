@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .timeouts import hold_timeout
+
 LogSink = Callable[[str, int, str, str], None]
 
 
@@ -20,4 +22,5 @@ class JobContext:
     def log(self, message: str, level: str = "info") -> None:
         """Write a log line attached to this job (visible in the API and dashboard)."""
         if self._log_sink is not None:
-            self._log_sink(self.job_id, self.attempt, level, message)
+            with hold_timeout():
+                self._log_sink(self.job_id, self.attempt, level, message)
