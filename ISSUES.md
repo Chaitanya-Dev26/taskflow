@@ -51,6 +51,7 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-044 | 8 | **Security:** callbacks could reach private addresses hidden inside IPv6 ones | ✅ resolved |
 | ISSUE-045 | 8 | React error 418 on the dashboard's Overview and Queues pages | ✅ resolved |
 | ISSUE-046 | 8 | Website: a link to the place you are already at did nothing | ✅ resolved |
+| ISSUE-047 | 8 | Website: the two big buttons at the top of the front page couldn't be clicked | ✅ resolved |
 
 ---
 
@@ -542,6 +543,14 @@ Status: 🔴 open · ✅ resolved
 - **Fix:** every link uses `site/src/components/ui/link.tsx`, which handles jumps within a page itself. Next.js only changes pages.
 - **Problem while fixing:** the first version covered only links to exactly the same address. The menu of the docs uses plain links that Next.js doesn't notice, so the same error could come back from there.
 - **Verified:** six kinds of clicks that did nothing before now work, as do the back and forward buttons. Of 18 page changes after such clicks, 6 opened at the wrong height before and 0 after.
+
+## ISSUE-047 — the two big buttons at the top of the front page couldn't be clicked ✅
+- **Phase:** 8 (website; found while walking from the demo back to "Start free")
+- **Symptom:** a mouse click on "Start free" or "Talk to sales" at the top of the front page did nothing, at every screen size. The keyboard and the same buttons elsewhere worked.
+- **Root cause:** the soft light behind the demo dashboard reaches up over the buttons. It is almost invisible, but it lies on top and caught the clicks.
+- **Fix:** the light ignores the mouse (`pointer-events-none`).
+- **Problem while fixing:** the click test had used the other "Start free" buttons and missed this. A new check looks at every link, button and field on all pages in five sizes, and asks what lies on top of it.
+- **Verified:** about 1,700 places checked: these 2 buttons were covered before, none is now.
 
 ## Problems with the test setup while fixing ISSUE-034 to ISSUE-044
 None of these were TaskFlow bugs, but each could have given a wrong result.
