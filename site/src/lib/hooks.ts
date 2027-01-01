@@ -26,6 +26,22 @@ export function useInView(ref: RefObject<HTMLElement | null>, rootMargin = "0px"
   return inView;
 }
 
+/**
+ * Counts through the steps of a small drawing while it is on screen, then starts over.
+ * With reduced motion the drawing stands still at `still`, by default its last step.
+ */
+export function useLoop(ref: RefObject<HTMLElement | null>, steps: number, ms: number, still = steps - 1) {
+  const inView = useInView(ref);
+  const reducedMotion = useReducedMotion();
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    if (!inView || reducedMotion) return;
+    const timer = setInterval(() => setStep((s) => (s + 1) % steps), ms);
+    return () => clearInterval(timer);
+  }, [inView, reducedMotion, steps, ms]);
+  return reducedMotion ? still : step;
+}
+
 export function useScrolled(distance = 24): boolean {
   return useSyncExternalStore(
     (onChange) => {

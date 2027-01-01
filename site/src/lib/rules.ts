@@ -7,7 +7,7 @@ export const QUEUES = ["high", "default", "low"] as const;
 export type Queue = (typeof QUEUES)[number];
 
 /** How often a queue is picked compared with the others (worker/taskflow_worker/config.py). */
-export const WEIGHTS: Record<Queue, number> = { high: 6, default: 3, low: 1 };
+const WEIGHTS: Record<Queue, number> = { high: 6, default: 3, low: 1 };
 
 /**
  * The queue a free worker takes its next job from (lua/dequeue.lua).

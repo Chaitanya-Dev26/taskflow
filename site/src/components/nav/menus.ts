@@ -1,24 +1,21 @@
-import { LINKS } from "@/lib/links";
 import type { ScenarioId } from "@/lib/scenarios";
 import {
-  BookOpen,
-  Bot,
+  Activity,
   CalendarClock,
-  CircleHelp,
-  CopyCheck,
+  ChartNoAxesColumn,
+  CodeXml,
+  CreditCard,
   FileInput,
-  FileText,
   Gauge,
-  Hammer,
   Image as ImageIcon,
-  Inbox,
-  LayoutDashboard,
+  LifeBuoy,
   ListOrdered,
   Mail,
-  Network,
-  Plug,
+  MessageSquareText,
   RotateCw,
+  Scale,
   ShieldCheck,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 
@@ -29,55 +26,53 @@ export type MenuItem = {
   href: string;
   /** Fills the live dashboard with this kind of work. */
   scenario?: ScenarioId;
-  soon?: boolean;
 };
 
 export type Menu = {
   label: string;
+  /** Eight of them: the first four fill the left column, the rest the right one. */
   items: MenuItem[];
-  card: { art: "crash" | "jobs" | "shop"; title: string; text: string; href: string };
+  card: { art: "crash" | "jobs"; title: string; text: string; href: string };
 };
 
 export const MENUS: Menu[] = [
   {
     label: "Product",
     items: [
-      { icon: LayoutDashboard, title: "Dashboard", text: "See every job and every attempt", href: "#dashboard" },
-      { icon: RotateCw, title: "Retries", text: "Wait longer after each failure", href: "#retries" },
-      { icon: CalendarClock, title: "Schedules", text: "Run jobs on a clock", href: "#schedules" },
-      { icon: ListOrdered, title: "Priorities", text: "Urgent jobs go first", href: "#priorities" },
-      { icon: Inbox, title: "Dead letter", text: "Failed jobs wait for a replay", href: "#dead-letter" },
-      { icon: CopyCheck, title: "No duplicates", text: "Send it twice, get one job", href: "#duplicates" },
-      { icon: ShieldCheck, title: "Signed requests", text: "Prove who sent the request", href: "#signed" },
-      { icon: Bot, title: "MCP server", text: "Let your AI agent manage jobs", href: "#mcp", soon: true },
+      { icon: ListOrdered, title: "Queues", text: "Urgent work goes first", href: "/#queues" },
+      { icon: RotateCw, title: "Retries", text: "Failed jobs try again by themselves", href: "/#retries" },
+      { icon: CalendarClock, title: "Schedules", text: "On time, in every time zone", href: "/#schedules" },
+      { icon: Scale, title: "Limits", text: "A fair share for every customer", href: "/#limits" },
+      { icon: ChartNoAxesColumn, title: "Scaling", text: "As many workers as you need", href: "/#scaling" },
+      { icon: Workflow, title: "Workflows", text: "Big jobs in steps, with approvals", href: "/#workflows" },
+      { icon: Activity, title: "Monitoring", text: "Timelines, logs and alerts", href: "/#monitoring" },
+      { icon: MessageSquareText, title: "MCP", text: "Run your jobs by asking", href: "/#mcp" },
     ],
-    card: { art: "crash", title: "Go ahead, break it", text: "Kill a worker and watch its job move to another one.", href: "#break-it" },
+    card: { art: "crash", title: "Go ahead, break it", text: "Switch off a server and watch its work move on.", href: "/#break-it" },
   },
   {
-    label: "Use cases",
+    label: "Solutions",
     items: [
-      { icon: Mail, title: "Emails", text: "Welcome mails, receipts, reminders", href: "#dashboard", scenario: "emails" },
-      { icon: FileText, title: "Invoices", text: "PDFs, renewals, monthly exports", href: "#dashboard", scenario: "invoices" },
-      { icon: ImageIcon, title: "Images", text: "Thumbnails, uploads, clean-ups", href: "#dashboard", scenario: "images" },
-      { icon: FileInput, title: "Imports", text: "Orders, stock, price lists", href: "#dashboard", scenario: "imports" },
+      { icon: Mail, title: "Emails", text: "Receipts, reminders, newsletters", href: "/#dashboard", scenario: "emails" },
+      { icon: CreditCard, title: "Payments", text: "Charges, invoices, renewals", href: "/#dashboard", scenario: "payments" },
+      { icon: ImageIcon, title: "Media", text: "Thumbnails, uploads, clean-ups", href: "/#dashboard", scenario: "media" },
+      { icon: FileInput, title: "Imports", text: "Orders, stock, price lists", href: "/#dashboard", scenario: "imports" },
+      { icon: CodeXml, title: "For developers", text: "A few lines in your own language", href: "/#integrate" },
+      { icon: Gauge, title: "For operations", text: "See what failed, and why", href: "/#monitoring" },
+      { icon: LifeBuoy, title: "For support", text: "Fix a failed job in one click", href: "/#replay" },
+      { icon: ShieldCheck, title: "For security", text: "Roles, sign-on and an audit log", href: "/#enterprise" },
     ],
-    card: { art: "jobs", title: "See it with your kind of work", text: "Pick one, and the live dashboard fills with those jobs.", href: "#dashboard" },
-  },
-  {
-    label: "Resources",
-    items: [
-      { icon: Plug, title: "Integration guide", text: "From zero to your first job", href: LINKS.integration },
-      { icon: BookOpen, title: "API reference", text: "Every route and setting", href: LINKS.reference },
-      { icon: Network, title: "How it works", text: "The design and the reasons", href: LINKS.design },
-      { icon: Gauge, title: "Benchmarks", text: "Measured speed and recovery", href: LINKS.benchmarks },
-      { icon: Hammer, title: "Crash tests", text: "TaskFlow, broken on purpose", href: LINKS.chaos },
-      { icon: CircleHelp, title: "FAQ", text: "Common questions, short answers", href: "#faq" },
-    ],
-    card: { art: "shop", title: "A complete example", text: "A small online shop that sends its emails and invoices through TaskFlow.", href: LINKS.exampleShop },
+    card: {
+      art: "jobs",
+      title: "See it with your kind of work",
+      text: "Fill the live dashboard with emails, payments, media or imports.",
+      href: "/#dashboard",
+    },
   },
 ];
 
 export const PAGES = [
-  { label: "Docs", href: LINKS.integration },
-  { label: "Pricing", href: "#pricing" },
+  { label: "Enterprise", href: "/#enterprise" },
+  { label: "Docs", href: "/docs" },
+  { label: "Pricing", href: "/pricing" },
 ];

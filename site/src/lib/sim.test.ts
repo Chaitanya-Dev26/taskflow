@@ -7,6 +7,7 @@ import {
   createSim,
   isWaiting,
   killCoordinator,
+  killPostgres,
   killWorker,
   lostJobs,
   missingFromLine,
@@ -96,6 +97,37 @@ test("without a leader jobs are still saved, and the standby queues them", () =>
   assert.match(texts(after), /took over as leader/);
 });
 
+test("the standby can be stopped without anyone noticing", () => {
+  const s = createSim("crash");
+  const stopped = killCoordinator(s, s.coordinators[1].name);
+  assert.equal(stopped.leader, 0);
+  assert.match(texts(stopped), /The leader carries on/);
+  assert.ok(run(stopped, 10_000).finished > s.finished);
+});
+
+test("with both coordinators down jobs are saved, and the first one back queues them", () => {
+  const s = createSim("crash");
+  const standbyDown = run(killCoordinator(s, s.coordinators[1].name), 1000);
+  const bothDown = killCoordinator(standbyDown, s.coordinators[0].name);
+  assert.equal(run(bothDown, TIMING.takeover + TICK).leader, null, "nobody is there to take over");
+  const after = run(bothDown, TIMING.restart);
+  assert.equal(after.leader, 1);
+  assert.match(texts(after), /coordinator-b took over as leader and is queueing/);
+  assert.ok(run(after, 20_000).finished > s.finished + 10);
+});
+
+test("without PostgreSQL nothing is accepted or finished, and the standby carries on with every job", () => {
+  const before = createSim("crash");
+  const stopped = run(killPostgres(before), TIMING.failover - 2 * TICK);
+  assert.equal(stopped.accepted, before.accepted);
+  assert.equal(stopped.finished, before.finished);
+  const after = run(stopped, 4 * TICK);
+  assert.equal(after.postgresDownAt, undefined);
+  assert.match(texts(after), /The standby took over/);
+  const later = run(after, 10_000);
+  assert.ok(later.accepted > before.accepted && later.finished > before.finished);
+});
+
 for (const scenario of scenarios) {
   test(`${scenario}: the dashboard opens with three dead jobs, and replaying them works`, () => {
     const s = createSim(scenario);
@@ -125,7 +157,7 @@ test("a failed job is tried again and then succeeds", () => {
 });
 
 test("the visitor's own job is accepted, finishes, and stays open while they look at it", () => {
-  let s = sendJob(createSim("images"));
+  let s = sendJob(createSim("media"));
   const mine = s.jobs.find((j) => j.yours)!;
   s = run(pin(s, mine.id), 120_000);
   assert.equal(s.jobs.find((j) => j.id === mine.id)?.state, "succeeded");
@@ -141,8 +173,9 @@ test("chaos: ten minutes of random failures lose nothing, and every job finishes
       const dice = next();
       if (dice < 0.01) s = killWorker(s);
       else if (dice < 0.016) s = wipeRedis(s);
-      else if (dice < 0.022) s = killCoordinator(s);
-      else if (dice < 0.03) s = replay(s, dead(s).map((j) => j.id));
+      else if (dice < 0.022) s = killCoordinator(s, dice < 0.019 ? undefined : s.coordinators[1].name);
+      else if (dice < 0.026) s = killPostgres(s);
+      else if (dice < 0.034) s = replay(s, dead(s).map((j) => j.id));
       s = run(s, TICK);
     }
     assert.ok(canKillWorker(s));

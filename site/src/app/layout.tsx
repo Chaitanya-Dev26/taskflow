@@ -7,16 +7,16 @@ const text = Inter({ variable: "--font-inter", subsets: ["latin"], axes: ["opsz"
 const code = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "TaskFlow: background jobs that survive crashes",
-  description:
-    "TaskFlow runs the slow work behind your app: emails, invoices, reports. It retries what fails and recovers what crashes, in any language.",
+  title: { default: "TaskFlow: background jobs, done", template: "%s · TaskFlow" },
+  description: "TaskFlow runs the payments, emails and reports behind your product. When a server goes down, your jobs still finish.",
 };
 
 export const viewport: Viewport = { themeColor: "#000000" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${display.variable} ${text.variable} ${code.variable} antialiased`}>
+    // The attribute makes links to other pages open at the top at once, while links within a page still glide.
+    <html lang="en" data-scroll-behavior="smooth" className={`${display.variable} ${text.variable} ${code.variable} antialiased`}>
       <body>{children}</body>
     </html>
   );

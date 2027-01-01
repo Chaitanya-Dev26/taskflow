@@ -19,6 +19,8 @@ export const TIMING = {
   heartbeat: 2000,
   redisCheck: 1000,
   takeover: 1800,
+  /** PostgreSQL's standby holds a copy of everything, and replaces it after this long. */
+  failover: 2400,
   restart: 4000,
   /** What one bar of the throughput chart covers. */
   bucket: 10_000,
@@ -81,6 +83,7 @@ export type Sim = {
   outbox: { jobId: string; at: number }[];
   redis: string[];
   wipe?: { at: number };
+  postgresDownAt?: number;
   workers: Worker[];
   workerCount: number;
   /** Jobs that were on a worker when it died: still marked as running in PostgreSQL. */
@@ -100,8 +103,7 @@ const isUnfinished = (job: Job) => isWaiting(job) || job.state === "running";
 export const lostJobs = (s: Sim) => s.accepted - s.finished - s.jobs.filter((j) => j.state !== "succeeded").length;
 
 export const canKillWorker = (s: Sim) => s.workers.some((w) => w.diedAt === undefined);
-export const canWipeRedis = (s: Sim) => s.wipe === undefined;
-export const canKillCoordinator = (s: Sim) => s.leader !== null;
+const canWipeRedis = (s: Sim) => s.wipe === undefined;
 
 export function stats(s: Sim) {
   const succeeded = s.history.reduce((sum, b) => sum + b.succeeded, 0);
@@ -172,16 +174,26 @@ function advance(s: Sim, dt: number) {
   const bucket = Math.floor(s.now / TIMING.bucket);
   s.now += dt;
   if (Math.floor(s.now / TIMING.bucket) > bucket) s.history = [...s.history.slice(1), { succeeded: 0, failed: 0 }];
-  submitJobs(s);
   restartProcesses(s);
-  electLeader(s);
-  if (s.leader !== null) {
-    rebuildRedis(s);
-    recoverOrphans(s);
-    relayOutbox(s);
+  promoteStandby(s);
+  if (s.postgresDownAt === undefined) {
+    submitJobs(s);
+    electLeader(s);
+    if (s.leader !== null) {
+      rebuildRedis(s);
+      recoverOrphans(s);
+      relayOutbox(s);
+    }
   }
   runWorkers(s, dt);
   forgetOldJobs(s);
+}
+
+/** Until the standby takes over nothing can be saved: apps try again, and workers hold on to their results. */
+function promoteStandby(s: Sim) {
+  if (s.postgresDownAt === undefined || s.now - s.postgresDownAt < TIMING.failover) return;
+  s.postgresDownAt = undefined;
+  report(s, "ok", "The standby took over with a copy of every job. New jobs are accepted again.");
 }
 
 /** The app sends a job. It is saved together with a note to queue it, whatever else is broken. */
@@ -324,7 +336,7 @@ function runWorkers(s: Sim, dt: number) {
     const job = findJob(s, w.jobId);
     if (job) {
       w.elapsed += dt;
-      if (w.elapsed < w.duration) continue;
+      if (w.elapsed < w.duration || s.postgresDownAt !== undefined) continue;
       const fails = job.failures > 0;
       if (fails) job.failures--;
       endAttempt(s, job, fails ? "failed" : "succeeded");
@@ -335,7 +347,7 @@ function runWorkers(s: Sim, dt: number) {
       w.jobId = undefined;
     }
 
-    claimNext(s, w);
+    if (s.postgresDownAt === undefined) claimNext(s, w);
   }
 }
 
@@ -420,14 +432,32 @@ export function wipeRedis(previous: Sim): Sim {
   return s;
 }
 
-/** Kills the leading coordinator. Until the standby takes over, nobody queues or recovers jobs. */
-export function killCoordinator(previous: Sim): Sim {
-  if (previous.leader === null) return previous;
+/** Stops PostgreSQL, the one place that knows every job. */
+export function killPostgres(previous: Sim): Sim {
+  if (previous.postgresDownAt !== undefined) return previous;
   const s = copy(previous);
-  const leader = s.coordinators[previous.leader];
-  leader.diedAt = s.now;
-  s.leader = null;
-  s.leaderLostAt = s.now;
-  report(s, "hit", `You stopped ${leader.name}, the leader. New jobs are still being saved in PostgreSQL.`);
+  s.postgresDownAt = s.now;
+  report(s, "hit", "You switched off PostgreSQL. Nothing can be saved until its standby takes over.");
+  return s;
+}
+
+/**
+ * Stops a coordinator: the one named, or else the leader. Until the standby takes over, nobody
+ * queues or recovers jobs. With both down, the first one that is back does.
+ */
+export function killCoordinator(previous: Sim, name?: string): Sim {
+  const index = previous.coordinators.findIndex((c, i) => c.diedAt === undefined && (name ? c.name === name : i === previous.leader));
+  if (index === -1) return previous;
+  const s = copy(previous);
+  const coordinator = s.coordinators[index];
+  coordinator.diedAt = s.now;
+  if (index === s.leader) {
+    s.leader = null;
+    s.leaderLostAt = s.now;
+    report(s, "hit", `You stopped ${coordinator.name}, the leader. New jobs are still being saved in PostgreSQL.`);
+  } else {
+    const carriesOn = s.leader === null ? "New jobs are saved, and wait until one of the two is back." : "The leader carries on without it.";
+    report(s, "hit", `You stopped ${coordinator.name}, the standby. ${carriesOn}`);
+  }
   return s;
 }

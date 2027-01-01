@@ -1,14 +1,17 @@
 import { ArrowRight } from "lucide-react";
+import Link from "next/link";
 
 export function Announcement() {
   return (
-    <a
-      href="#mcp"
-      className="group relative z-50 flex h-10 items-center justify-center gap-1.5 border-b bg-[linear-gradient(90deg,#000,#1b1b1b_50%,#000)] px-4 text-[13px] text-muted-foreground transition-colors hover:text-foreground"
+    <Link
+      href="/#mcp"
+      className="group relative z-50 flex h-10 items-center justify-center gap-2 border-b bg-background px-4 text-[13px] text-muted-foreground transition-colors hover:text-foreground"
     >
-      <span>Coming soon:</span>
-      <span className="font-medium text-foreground">an MCP server for your AI agents</span>
+      <span className="rounded-[5px] bg-foreground px-1.5 py-0.5 text-[11px] font-medium text-background">New</span>
+      <span>
+        <span className="font-medium text-foreground">TaskFlow MCP.</span> Run your jobs by asking
+      </span>
       <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
-    </a>
+    </Link>
   );
 }

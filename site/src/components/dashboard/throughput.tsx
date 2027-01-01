@@ -33,13 +33,13 @@ export function Throughput({ history, className }: { history: Bucket[]; classNam
       }
     >
       <div className="flex gap-2.5 px-4 pt-3 pb-3.5" role="img" aria-label={`${total} jobs finished in the last 10 minutes, about ${Math.round(total / BUCKETS)} every 10 seconds`}>
-        <div className="flex h-28 flex-col justify-between sm:h-48 text-right text-[10px] leading-none text-subtle tabular-nums">
+        <div className="flex h-28 flex-col justify-between sm:h-(--chart) text-right text-[10px] leading-none text-subtle tabular-nums">
           {TICKS.map((tick) => (
             <span key={tick}>{tick}</span>
           ))}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="relative h-28 sm:h-48" onPointerLeave={() => setHovered(null)}>
+          <div className="relative h-28 sm:h-(--chart)" onPointerLeave={() => setHovered(null)}>
             {TICKS.map((tick) => (
               <span key={tick} className="absolute inset-x-0 border-t" style={{ bottom: `${(tick / MAX) * 100}%` }} />
             ))}

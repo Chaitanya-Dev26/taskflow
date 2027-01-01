@@ -2,16 +2,13 @@
 
 import type { ScenarioId } from "@/lib/scenarios";
 import { setScenario } from "@/lib/use-scenario";
-import type { AnchorHTMLAttributes } from "react";
+import Link from "next/link";
+import type { ComponentProps } from "react";
 
-/** A link from a menu. Use cases also fill the live dashboard with that kind of work. */
-export function MenuAnchor({
-  scenario,
-  onChoose,
-  ...props
-}: AnchorHTMLAttributes<HTMLAnchorElement> & { scenario?: ScenarioId; onChoose?: () => void }) {
+/** A link from a menu. Solutions also fill the live dashboard with that kind of work. */
+export function MenuAnchor({ scenario, onChoose, ...props }: ComponentProps<typeof Link> & { scenario?: ScenarioId; onChoose?: () => void }) {
   return (
-    <a
+    <Link
       onClick={() => {
         if (scenario) setScenario(scenario);
         onChoose?.();

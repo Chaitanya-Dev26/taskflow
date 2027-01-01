@@ -1,66 +1,66 @@
 import { cn } from "@/lib/utils";
-import type { LucideIcon } from "lucide-react";
 import type { HTMLAttributes, ReactNode } from "react";
 
-export function Container({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("mx-auto w-full max-w-[1264px] px-5 sm:px-8", className)} {...props} />;
+/** The page is one drawing: two thin lines run from top to bottom, and everything sits between them. */
+export function Frame({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn("relative mx-auto w-full max-w-[1280px] sm:w-[calc(100%-3rem)] sm:border-x", className)} {...props} />;
 }
 
-export function Section({ className, children, ...props }: HTMLAttributes<HTMLElement>) {
-  return (
-    <section className={cn("py-24 sm:py-36", className)} {...props}>
-      <Container>{children}</Container>
-    </section>
-  );
-}
+/** Marks where the lines of the page cross. Goes into a Frame. */
+export const Crosses = () => (
+  <>
+    <Cross className="left-0" />
+    <Cross className="left-full" />
+  </>
+);
 
-/** A section's title and the sentence under it, centred or side by side. */
-export function SectionHeader({
-  title,
-  children,
-  icon,
-  note,
-  centered,
-  className,
-}: {
-  title: string;
-  children: ReactNode;
-  icon?: ReactNode;
-  note?: string;
-  centered?: boolean;
-  className?: string;
-}) {
+const Cross = ({ className }: { className: string }) => (
+  <span
+    aria-hidden
+    className={cn(
+      "pointer-events-none absolute top-0 z-10 hidden size-[11px] -translate-1/2 before:absolute before:inset-x-0 before:top-[5px] before:h-px before:bg-[#6a6a6a] after:absolute after:inset-y-0 after:left-[5px] after:w-px after:bg-[#6a6a6a] sm:block",
+      className,
+    )}
+  />
+);
+
+/** A title in white, and what it means for you in grey right after it. */
+function Heading({ title, children, as: Tag = "h2", className }: { title: string; children?: ReactNode; as?: "h1" | "h2"; className?: string }) {
   return (
-    <div
-      className={cn(
-        "enter mb-12 sm:mb-16",
-        centered ? "mx-auto flex max-w-3xl flex-col items-center text-center" : "grid items-end gap-x-16 gap-y-5 lg:grid-cols-[3fr_2fr]",
-        className,
-      )}
-    >
-      {icon}
-      {note && <span className="label mb-6 rounded-full border border-border-strong px-3 py-2 text-muted-foreground">{note}</span>}
-      <h2 className="title shine text-[2.35rem] text-balance sm:text-6xl">{title}</h2>
-      <p className={cn("text-[17px] leading-relaxed text-pretty text-muted-foreground", centered && "mt-5 max-w-xl text-balance")}>{children}</p>
+    <div className={className}>
+      <Tag className="heading">{title}</Tag>
+      {children && <p className="heading text-subtle">{children}</p>}
     </div>
   );
 }
 
-/** A glossy app icon that lights up the space around it. */
-export function GlowIcon({ icon: Icon }: { icon: LucideIcon }) {
+/** The top of every page except the home page. */
+export const PageTop = ({ title, text, children }: { title: string; text: string; children?: ReactNode }) => (
+  // It starts behind the menu, so the two lines run up to the top of the page.
+  <Frame className="-mt-[4.75rem] pt-[4.75rem]">
+    <div className="px-5 pt-24 pb-14 sm:px-10 sm:pt-32 sm:pb-20">
+      <Heading as="h1" title={title} className="[--heading-size:clamp(2.25rem,1.3rem+3.6vw,4rem)]">
+        {text}
+      </Heading>
+      {children}
+    </div>
+  </Frame>
+);
+
+/** A part of the page, with its heading on top and a link or button next to it. */
+export function Section({ id, title, text, action, children }: { id: string; title: string; text: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <span aria-hidden className="relative mb-9 flex size-20 items-center justify-center">
-      <span className="absolute inset-[-120%] bg-[radial-gradient(closest-side,rgb(255_255_255/0.13),transparent)]" />
-      <span className="absolute inset-[-14px] rounded-[32px] border border-white/[0.06]" />
-      <span className="key-on absolute inset-0 rounded-[22px]" />
-      <span className="absolute inset-x-3 top-0 h-1/2 rounded-t-[20px] bg-linear-to-b from-white/15 to-transparent" />
-      <Icon className="relative size-8 text-white drop-shadow-[0_0_14px_rgb(255_255_255/0.55)]" strokeWidth={1.5} />
-    </span>
+    <section id={id} className="border-t">
+      <Frame>
+        <Crosses />
+        <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-7 px-5 pt-24 pb-12 sm:px-10 sm:pt-32 sm:pb-14">
+          <Heading title={title} className="max-w-[66rem]">
+            {text}
+          </Heading>
+          {action}
+        </div>
+        {children}
+      </Frame>
+    </section>
   );
 }
-
-/** Light that travels around the edge of the box it is in. The box needs to be `relative`. */
-export const LitEdge = () => <span aria-hidden className="lit-edge" />;
-
-export const textLink =
-  "text-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:decoration-foreground";

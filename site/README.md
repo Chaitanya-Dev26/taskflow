@@ -1,47 +1,76 @@
-# TaskFlow landing page
+# TaskFlow website
 
-One static page: Next.js, Tailwind CSS, no server. Every demo on it runs in the browser with sample data.
+The landing page with pricing, docs, contact and a demo dashboard. It is built with Next.js and Tailwind CSS
+and exported as plain files, so it needs no server. Every demo runs in the browser with sample data.
 
 ```bash
 npm install
 npm run dev      # http://localhost:3400
-npm test         # the simulation, the retry and priority rules, schedules, signatures
+npm test         # the simulation, queues, retries, schedules, workflows and plans
 npm run lint
 npm run build    # writes plain HTML, CSS and JS to out/
 ```
 
-## Early access form
+## What is built and what is planned
 
-The page can't store anything itself. Set the address that should receive sign-ups before you build:
+The website shows where TaskFlow is going, so it is ahead of the product in this repository.
+
+| On the website | Today |
+| --- | --- |
+| Queues with priorities, pausing a queue | Built |
+| Retries with growing waits, no duplicate submissions | Built |
+| Schedules with time zones | Built |
+| Dead letters, replaying one job or all of them | Built |
+| Recovery when a worker, coordinator or Redis stops | Built |
+| Jobs delivered to your own app as signed requests | Built |
+| Dashboard, tries and logs of every job, Prometheus metrics | Built |
+| REST API, SDKs for TypeScript and Python | Built, not yet published on npm and PyPI |
+| Running TaskFlow on your own servers | Built, with Docker Compose |
+| Hosted TaskFlow with sign-up and plans | Planned |
+| Workflows with steps and approvals | Planned |
+| Limits for each customer, automatic scaling | Planned |
+| Alerts in the team's chat | Planned |
+| MCP server for Claude and other agents | Planned |
+| Single sign-on, roles, audit log | Planned |
+| Own cloud account, own keys, regions, private network | Planned |
+| A second PostgreSQL server that takes over | Planned |
+| Support around the clock | Planned |
+
+## Placeholders to replace before it goes online
+
+- **Customers** in `src/components/customers.tsx`: the companies are made up.
+- **Prices and amounts** in `src/components/pricing/plans.ts`.
+- **People and companies** in the demos are made up too, and can stay.
+- **Contact form**: see below.
+
+## Contact form
+
+The website can't store anything itself. Set the address that should receive the messages before you build:
 
 ```bash
-NEXT_PUBLIC_EARLY_ACCESS_URL=https://example.com/signups npm run build
+NEXT_PUBLIC_CONTACT_URL=https://example.com/messages npm run build
 ```
 
-Each sign-up is sent there as `POST` with `{"email": "…"}`. The address has to allow requests from the
-page's domain (CORS). Without it, the form tells visitors that their email wasn't saved.
+Each message is sent there as `POST` with `{"name", "company", "email", "message"}` in JSON. The address has to
+allow requests from the website's domain (CORS). Until it is set, the form says that nothing was sent.
 
 ## Where things are
 
 | Path | What it holds |
 | --- | --- |
-| `src/app/page.tsx` | The order of the sections |
+| `src/app/(site)/` | The pages with the menu and the footer. `page.tsx` is the order of the sections |
+| `src/app/dashboard/` | The full-screen dashboard |
 | `src/app/globals.css` | Colours, type and animations |
-| `src/components/` | One file or folder per section; shared parts are in `ui/` |
+| `src/components/` | One file or folder per section. Shared parts are in `ui/` |
+| `src/components/nav/menus.ts` | Everything in the menus |
+| `src/components/docs/snippets.ts` | The code in the docs |
 | `src/lib/sim.ts` | The simulation behind the dashboard and "Go ahead, break it" |
-| `src/lib/rules.ts`, `schedule.ts`, `signature.ts` | The rules behind the feature cards |
-| `src/lib/scenarios.ts` | Sample jobs for each use case |
-| `src/lib/samples.ts` | The code samples in the language picker |
-| `src/lib/links.ts` | Every outside link |
+| `src/lib/rules.ts`, `schedule.ts` | Rules copied from the product |
+| `src/lib/samples.ts` | The code in "Live by tonight" |
+| `src/lib/brands.ts` | Logos from Simple Icons (CC0) and Lobe Icons (MIT) |
 
-## Keep in step with the product
-
-- `sim.ts` and `rules.ts` copy the real behaviour from [`docs/design.md`](../docs/design.md). If that
-  changes, change them too.
-- The code samples use the real API. Run them again when the API or an SDK changes.
-- The numbers come from [`docs/benchmarks.md`](../docs/benchmarks.md).
-- The MCP server doesn't exist yet and is marked "Coming soon" in the section, the menu, the footer and the
-  bar at the top.
+`sim.ts` and `rules.ts` copy the real behaviour from [`docs/design.md`](../docs/design.md). If that changes,
+change them too.
 
 ## Old styles in the dev server
 

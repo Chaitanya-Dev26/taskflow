@@ -19,11 +19,6 @@ export function Logo() {
   );
 }
 
-/** Marks what isn't there yet. */
-export const Soon = () => (
-  <span className="label rounded-full border border-border-strong px-1.5 py-1 text-[9px] text-muted-foreground">Soon</span>
-);
-
 export function BrandIcon({ name, ...props }: { name: Brand } & SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden {...props}>

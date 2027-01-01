@@ -6,13 +6,13 @@
   color-scheme: dark;
   --background: #000;
   --foreground: #fafafa;
-  --card: #090909;
-  --raised: #101010;
-  --muted: #181818;
+  --card: #0a0a0a;
+  --raised: #111;
+  --muted: #191919;
   --muted-foreground: #a3a3a3;
   --subtle: #858585;
-  --border: #1e1e1e;
-  --border-strong: #363636;
+  --border: #202020;
+  --border-strong: #373737;
   --code: #b8b8b8;
 }
 
@@ -32,15 +32,15 @@
   --font-mono: var(--font-geist-mono);
 }
 
-*,
-::before,
-::after {
-  border-color: var(--border);
+/* In a layer, so that the border colours of single elements win over it. */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
 }
 
-html {
-  scroll-padding-top: 6rem;
-}
 /* The phone menu covers the page, so the page behind it stays still. */
 html:has(dialog[open]) {
   overflow: hidden;
@@ -68,17 +68,20 @@ body {
 
 @utility headline {
   font-family: var(--font-host);
-  font-weight: 420;
-  line-height: 1;
-  letter-spacing: -0.044em;
-  word-spacing: -0.05em;
-}
-@utility title {
-  font-family: var(--font-host);
-  font-weight: 400;
-  line-height: 1.08;
-  letter-spacing: -0.04em;
+  font-weight: 430;
+  line-height: 0.98;
+  letter-spacing: -0.05em;
   word-spacing: -0.04em;
+}
+/* Titles and the sentence after them share one size: white says it, grey explains it. */
+@utility heading {
+  font-family: var(--font-host);
+  font-size: var(--heading-size, clamp(1.75rem, 1.2rem + 2vw, 2.75rem));
+  font-weight: 430;
+  line-height: 1.13;
+  letter-spacing: -0.036em;
+  word-spacing: -0.02em;
+  text-wrap: balance;
 }
 @utility label {
   font-family: var(--font-geist-mono);
@@ -89,68 +92,43 @@ body {
   text-transform: uppercase;
 }
 
-/* A headline lit from above. */
-.shine {
-  background: linear-gradient(180deg, #fff 30%, #9a9a9a 115%);
-  background-clip: text;
-  color: transparent;
-  padding-bottom: 0.12em;
-}
-
 /* ---- Surfaces ---- */
 
-/* A dark key with light on its top edge. The chosen one is lit. */
+/* A dark key with light on its top edge. */
 .key {
   border: 1px solid var(--border);
-  background: linear-gradient(180deg, #121212, #070707);
+  background: linear-gradient(180deg, #131313, #080808);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
 }
 .key:hover {
   border-color: var(--border-strong);
-}
-.key-on,
-.key-on:hover {
-  border-color: #6b6b6b;
-  background: radial-gradient(120% 90% at 50% 0%, #3a3a3a, #101010 75%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 10px 40px -12px rgb(255 255 255 / 0.28);
 }
 
 .hatch {
   background-image: repeating-linear-gradient(135deg, var(--border-strong) 0 1px, transparent 1px 6px);
 }
 
-/* A point of light that travels around a box: a big turning wheel, seen only through the border.
-   Turning is done by the graphics chip, so it costs next to nothing. */
-.lit-edge {
-  display: none;
-  position: absolute;
-  inset: -1px;
-  overflow: hidden;
-  padding: 1px;
-  border-radius: inherit;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  pointer-events: none;
-}
-/* Browsers that can't cut out the middle do without it. */
-@supports (mask-composite: exclude) {
-  .lit-edge { display: block; }
-}
-.lit-edge::before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 150%;
-  aspect-ratio: 1;
-  translate: -50% -50%;
-  background: conic-gradient(transparent 0 72%, rgb(255 255 255 / 0.75) 86%, transparent 100%);
+/* The grid of small squares behind the page. Every square is a place where a job can run.
+   job-field.tsx lights them up, so both share the 14 px step and the 4 px square. */
+.cells {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M5 5h4v4H5z' fill='%23fff' fill-opacity='.08'/%3E%3C/svg%3E");
 }
 
-/* The edge of a planet with the sun behind it. */
-.horizon {
-  border-radius: 50%;
-  background: var(--background);
-  box-shadow: 0 -1px 0 rgb(255 255 255 / 0.5), 0 -14px 50px rgb(255 255 255 / 0.16), 0 -50px 160px rgb(255 255 255 / 0.13);
+.cells-lit {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M5 5h4v4H5z' fill='%23fff' fill-opacity='.34'/%3E%3C/svg%3E");
+}
+
+/* The squares are much smaller on a phone, so they need more light to be seen. */
+@media (width < 48rem) {
+  .cells-lit {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M5 5h4v4H5z' fill='%23fff' fill-opacity='.75'/%3E%3C/svg%3E");
+  }
+}
+
+/* Paper for drawings: a fine dot every 20 px. */
+.dots {
+  background-image: radial-gradient(#262626 1px, transparent 1px);
+  background-size: 20px 20px;
 }
 
 /* ---- Motion ---- */
@@ -159,20 +137,10 @@ body {
   from { opacity: 0; transform: translateY(6px); }
 }
 @keyframes rise {
-  from { opacity: 0; transform: translateY(28px); }
+  from { opacity: 0; transform: translateY(24px); }
 }
-@keyframes enter {
-  from { opacity: 0; transform: translateY(48px); }
-}
-@keyframes turn {
-  to { rotate: 360deg; }
-}
-@keyframes fall {
-  from { transform: translateY(-100%); }
-  to { transform: translateY(700%); }
-}
-@keyframes drift {
-  to { transform: translateX(-50%); }
+@keyframes stream {
+  from { transform: translateX(-50%); }
 }
 @keyframes flow {
   to { stroke-dashoffset: -16; }
@@ -182,6 +150,17 @@ body {
   45% { transform: translateX(4px); }
   70% { transform: translateX(-2px); }
 }
+@keyframes travel {
+  from { translate: var(--from); }
+}
+@keyframes grow {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+@keyframes ripple {
+  from { opacity: 0.9; scale: 1; }
+  70%, to { opacity: 0; scale: var(--grow, 1.9); }
+}
 
 /* Motion is an extra: without it, everything is already in its final place. */
 @media (prefers-reduced-motion: no-preference) {
@@ -189,19 +168,12 @@ body {
   .appear { animation: appear 0.35s ease-out; }
   .rise { animation: rise 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
   .jolt { animation: jolt 0.35s ease-out; }
-  .drift { animation: drift 48s linear infinite; }
   .flow { animation: flow 0.9s linear infinite; }
-  .fall { animation: fall var(--speed) linear var(--delay) infinite; }
-  .lit-edge::before { animation: turn 9s linear infinite; }
-
-  @supports (animation-timeline: view()) {
-    .enter {
-      animation: enter linear both;
-      animation-timeline: view();
-      animation-range: entry 0% entry 55%;
-    }
-  }
+  .stream { animation: stream var(--speed) linear infinite; }
+  .ripple { animation: ripple 2.2s ease-out infinite; }
+  .travel { animation: travel 1s cubic-bezier(0.4, 0, 0.6, 1) both; }
+  .bar { animation: grow 0.5s cubic-bezier(0.3, 0.7, 0.2, 1) backwards; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fall { display: none; }
+  .ripple { display: none; }
 }

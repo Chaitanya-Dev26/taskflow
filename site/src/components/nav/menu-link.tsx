@@ -1,5 +1,3 @@
-import { ArrowUpRight } from "lucide-react";
-import { Soon } from "../ui/icons";
 import { MenuAnchor } from "./menu-anchor";
 import type { MenuItem } from "./menus";
 
@@ -17,11 +15,7 @@ export function MenuLink({ item, onChoose }: { item: MenuItem; onChoose: () => v
         <Icon className="size-[18px]" strokeWidth={1.6} aria-hidden />
       </span>
       <span className="min-w-0">
-        <span className="flex items-center gap-2 text-sm font-medium">
-          {item.title}
-          {item.soon && <Soon />}
-          {item.href.startsWith("http") && <ArrowUpRight className="size-3 text-subtle" aria-label="opens GitHub" />}
-        </span>
+        <span className="block text-sm font-medium">{item.title}</span>
         <span className="mt-0.5 block text-[13px] leading-snug text-subtle">{item.text}</span>
       </span>
     </MenuAnchor>

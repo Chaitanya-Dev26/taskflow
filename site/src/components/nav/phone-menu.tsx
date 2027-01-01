@@ -1,7 +1,7 @@
 "use client";
 
-import { LINKS } from "@/lib/links";
 import { Menu as MenuIcon, Plus, X } from "lucide-react";
+import Link from "next/link";
 import { useRef } from "react";
 import { ButtonLink } from "../ui/button";
 import { Logo } from "../ui/icons";
@@ -31,10 +31,10 @@ export function PhoneMenu() {
             <X className="size-[18px]" />
           </button>
         </div>
-        <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 py-2">
+        <nav aria-label="Main" className="flex-1 overflow-y-auto px-6 py-2">
           {MENUS.map((menu) => (
-            <details key={menu.label} name="phone-menu" className="group border-b px-3">
-              <summary className="title flex cursor-pointer list-none items-center justify-between py-5 text-[28px] [&::-webkit-details-marker]:hidden">
+            <details key={menu.label} name="phone-menu" className="group border-b">
+              <summary className="heading flex cursor-pointer list-none items-center justify-between py-5 [&::-webkit-details-marker]:hidden">
                 {menu.label}
                 <Plus className="size-5 text-subtle transition-transform duration-200 group-open:rotate-45" />
               </summary>
@@ -47,15 +47,16 @@ export function PhoneMenu() {
               </ul>
             </details>
           ))}
-          {[...PAGES, { label: "GitHub", href: LINKS.repo }].map((page) => (
-            <a key={page.label} href={page.href} onClick={close} className="title mx-3 block border-b py-5 text-[28px]">
+          {PAGES.map((page) => (
+            <Link key={page.label} href={page.href} onClick={close} className="heading block border-b py-5">
               {page.label}
-            </a>
+            </Link>
           ))}
         </nav>
-        <div className="shrink-0 border-t p-5">
-          <ButtonLink href="#pricing" variant="primary" onClick={close} className="w-full">
-            Get early access
+        <div className="grid shrink-0 grid-cols-2 gap-3 border-t p-5">
+          <ButtonLink href="/dashboard">Sign in</ButtonLink>
+          <ButtonLink href="/dashboard" variant="primary">
+            Start free
           </ButtonLink>
         </div>
       </dialog>

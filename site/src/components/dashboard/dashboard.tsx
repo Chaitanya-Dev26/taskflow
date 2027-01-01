@@ -5,10 +5,11 @@ import { canKillWorker, killWorker, pin, sendJob, stats, type Sim } from "@/lib/
 import { setScenario, useScenario } from "@/lib/use-scenario";
 import { useSim } from "@/lib/use-sim";
 import { cn } from "@/lib/utils";
-import { Check, Cpu, LayoutDashboard, ListChecks, OctagonX, Pause, Play, Power, Search, Send, Unplug, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Check, Cpu, LayoutDashboard, ListChecks, OctagonX, Pause, Play, Power, Search, Send, Unplug, type LucideIcon } from "lucide-react";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { Button } from "../ui/button";
-import { LogoMark } from "../ui/icons";
+import { Logo, LogoMark } from "../ui/icons";
 import { Segmented } from "../ui/segmented";
 import { DeadLetter } from "./dead-letter";
 import { JobDetail } from "./job-detail";
@@ -27,13 +28,15 @@ const PAGES: { id: Page; title: string; icon: LucideIcon; Content: (screen: Scre
 const USE_CASES = (Object.keys(SCENARIOS) as ScenarioId[]).map((value) => ({ value, label: SCENARIOS[value].label }));
 
 /** A working copy of the real dashboard, run by a simulation in the browser. */
-export function Dashboard() {
+export function Dashboard({ fullScreen = false }: { fullScreen?: boolean }) {
   const scenario = useScenario();
   const [page, setPage] = useState<Page>("overview");
-  return <LiveDashboard key={scenario} scenario={scenario} page={page} setPage={setPage} />;
+  return <LiveDashboard key={scenario} {...{ scenario, page, setPage, fullScreen }} />;
 }
 
-function LiveDashboard({ scenario, page, setPage }: { scenario: ScenarioId; page: Page; setPage: (page: Page) => void }) {
+type Props = { scenario: ScenarioId; page: Page; setPage: (page: Page) => void; fullScreen: boolean };
+
+function LiveDashboard({ scenario, page, setPage, fullScreen }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const { sim, playing, toggle, act, change } = useSim(ref, scenario);
   const { title, Content } = PAGES.find((p) => p.id === page)!;
@@ -46,9 +49,25 @@ function LiveDashboard({ scenario, page, setPage }: { scenario: ScenarioId; page
   const screen: Screen = { sim, act, go, openJob: (id) => change((s) => pin(s, id)) };
 
   return (
-    <div ref={ref} className="relative flex h-[46rem] flex-col overflow-hidden rounded-2xl border bg-[#050505] text-left md:h-[39.5rem]">
+    <div
+      ref={ref}
+      className={cn(
+        "relative flex flex-col overflow-hidden bg-[#050505] text-left",
+        // The chart takes the height that is left on a big screen.
+        fullScreen ? "h-dvh [--chart:max(12rem,calc(100dvh-27.5rem))]" : "h-[46rem] rounded-2xl border [--chart:12rem] md:h-[39.5rem]",
+      )}
+    >
+      {fullScreen && (
+        <div className="flex h-14 shrink-0 items-center justify-between border-b px-4 md:hidden">
+          <HomeLink />
+          <span className="text-xs text-subtle">Demo workspace</span>
+        </div>
+      )}
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-2.5 md:grid md:grid-cols-[1fr_auto_1fr] md:px-4">
-        <span className="hidden text-xs text-subtle md:block">Live demo with sample data</span>
+        <span className="hidden items-center gap-2 text-xs md:flex">
+          <span aria-hidden className="flex size-5 items-center justify-center rounded-md bg-foreground font-display text-[11px] font-semibold text-background">A</span>
+          Acme <span className="text-border-strong">/</span> <span className="text-subtle">Production</span>
+        </span>
         <Segmented label="Use case" options={USE_CASES} value={scenario} onChange={setScenario} />
         <button
           type="button"
@@ -60,7 +79,7 @@ function LiveDashboard({ scenario, page, setPage }: { scenario: ScenarioId; page
         </button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <Sidebar page={page} dead={stats(sim).dead} go={go} />
+        <Sidebar page={page} dead={stats(sim).dead} go={go} fullScreen={fullScreen} />
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 md:p-6">
           {openedJob ? (
             <JobDetail job={openedJob} {...screen} />
@@ -86,12 +105,24 @@ function LiveDashboard({ scenario, page, setPage }: { scenario: ScenarioId; page
   );
 }
 
-function Sidebar({ page, dead, go }: { page: Page; dead: number; go: (page: Page) => void }) {
+const HomeLink = () => (
+  <Link href="/" aria-label="TaskFlow, home">
+    <Logo />
+  </Link>
+);
+
+function Sidebar({ page, dead, go, fullScreen }: { page: Page; dead: number; go: (page: Page) => void; fullScreen: boolean }) {
   return (
     <nav aria-label="Dashboard" className="flex shrink-0 gap-1 overflow-x-auto border-b p-2 md:w-52 md:flex-col md:border-r md:border-b-0 md:p-3">
-      <span className="hidden items-center gap-2 px-2.5 pt-1.5 pb-4 font-display text-[15px] font-medium tracking-[-0.03em] md:flex">
-        <LogoMark className="size-[18px]" /> TaskFlow
-      </span>
+      <div className="hidden px-2.5 pt-1.5 pb-4 md:block">
+        {fullScreen ? (
+          <HomeLink />
+        ) : (
+          <span className="flex items-center gap-2 font-display text-[15px] font-medium tracking-[-0.03em]">
+            <LogoMark className="size-[18px]" /> TaskFlow
+          </span>
+        )}
+      </div>
       {PAGES.map(({ id, title, icon: Icon }) => (
         <button
           key={id}
@@ -112,6 +143,15 @@ function Sidebar({ page, dead, go }: { page: Page; dead: number; go: (page: Page
           )}
         </button>
       ))}
+      {fullScreen && (
+        <div className="mt-auto hidden rounded-xl border p-4 text-[13px] leading-relaxed md:block">
+          <p className="font-medium">Demo workspace</p>
+          <p className="mt-1 text-subtle">Sample jobs, so you can break things.</p>
+          <Link href="/" className="mt-3 flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
+            <ArrowLeft className="size-3.5" aria-hidden /> Website
+          </Link>
+        </div>
+      )}
     </nav>
   );
 }

@@ -22,17 +22,17 @@ export const SCENARIOS = {
       { type: "send_newsletter", queue: "low", error: "HTTP 429: too many emails, slow down", payload: (n) => ({ issue: 27, batch: n }) },
     ],
   },
-  invoices: {
-    label: "Invoices",
+  payments: {
+    label: "Payments",
     jobs: [
-      { type: "generate_invoice", queue: "default", error: "TimeoutError: PDF service did not answer within 5 s", payload: (n) => ({ orderId: 1000 + n }) },
-      { type: "email_invoice", queue: "high", error: "ConnectionError: mail server closed the connection", payload: (n) => ({ invoiceId: `INV-${n}` }) },
-      { type: "renew_subscription", queue: "high", error: "HTTP 503: payment provider is down", payload: (n) => ({ subscriptionId: `sub_${n}` }) },
+      { type: "send_invoice", queue: "default", error: "TimeoutError: PDF service did not answer within 5 s", payload: (n) => ({ invoiceId: `INV-${n}` }) },
+      { type: "charge_card", queue: "high", error: "HTTP 503: payment provider is down", payload: (n) => ({ orderId: 1000 + n }) },
+      { type: "renew_subscription", queue: "high", error: "ConnectionError: payment provider closed the connection", payload: (n) => ({ subscriptionId: `sub_${n}` }) },
       { type: "export_ledger", queue: "low", error: "TimeoutError: report query took longer than 60 s", payload: (n) => ({ year: 2026, month: 1 + (n % 12) }) },
     ],
   },
-  images: {
-    label: "Images",
+  media: {
+    label: "Media",
     jobs: [
       { type: "resize_image", queue: "default", error: "TimeoutError: file storage did not answer within 5 s", payload: (n) => ({ file: `photo-${n}.jpg`, width: 1200 }) },
       { type: "make_thumbnail", queue: "high", error: "ConnectionError: file storage closed the connection", payload: (n) => ({ file: `photo-${n}.jpg` }) },

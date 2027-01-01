@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { Cpu, FileText, Mail, Moon } from "lucide-react";
+import { Cpu } from "lucide-react";
 import type { Menu } from "./menus";
 
 function Crash() {
@@ -34,19 +34,7 @@ function Jobs() {
   );
 }
 
-function Shop() {
-  return (
-    <div className="flex items-center gap-3">
-      {[Mail, FileText, Moon].map((Icon, i) => (
-        <span key={i} className="key flex size-14 items-center justify-center rounded-xl first:-rotate-6 last:rotate-6">
-          <Icon className="size-5" strokeWidth={1.5} />
-        </span>
-      ))}
-    </div>
-  );
-}
-
-const ART = { crash: Crash, jobs: Jobs, shop: Shop };
+const ART = { crash: Crash, jobs: Jobs };
 
 /** The small drawing at the top of a menu's card. */
 export function MenuArt({ art }: { art: Menu["card"]["art"] }) {

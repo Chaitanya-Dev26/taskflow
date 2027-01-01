@@ -4,7 +4,7 @@ import type { Language } from "./highlight";
 type Sample = { label: string; icon: Brand; language: Language; code: string };
 type SampleGroup = { label: string; icon: Brand; via: "SDK" | "HTTP API"; samples: Sample[] };
 
-/** How to send one job in each language. The first sample of every language sends exactly the same job. */
+/** How to send a job in each language. Every sample sends the same one: a welcome email, five minutes after the sign-up. */
 export const SAMPLES: SampleGroup[] = [
   {
     label: "Node.js",
@@ -40,9 +40,11 @@ import { taskflow } from "@/lib/taskflow";
 export async function POST(req: Request) {
   const user = await createUser(await req.json());
 
-  await taskflow.enqueue("send_welcome_email", {
-    userId: user.id,
-  });
+  await taskflow.enqueue(
+    "send_welcome_email",
+    { userId: user.id },
+    { delay: "5m" },
+  );
 
   return Response.json(user, { status: 201 });
 }`,
@@ -60,9 +62,11 @@ app.use(express.json());
 app.post("/signup", async (req, res) => {
   const user = await createUser(req.body);
 
-  await taskflow.enqueue("send_welcome_email", {
-    userId: user.id,
-  });
+  await taskflow.enqueue(
+    "send_welcome_email",
+    { userId: user.id },
+    { delay: "5m" },
+  );
 
   res.status(201).json(user);
 });`,
@@ -109,7 +113,11 @@ app = FastAPI()
 def signup(data: SignupData):
     user = create_user(data)
 
-    taskflow.enqueue("send_welcome_email", {"userId": user.id})
+    taskflow.enqueue(
+        "send_welcome_email",
+        {"userId": user.id},
+        delay="5m",
+    )
 
     return user`,
       },
@@ -124,7 +132,11 @@ from .taskflow import taskflow
 def signup(request):
     user = create_user(request.POST)
 
-    taskflow.enqueue("send_welcome_email", {"userId": user.id})
+    taskflow.enqueue(
+        "send_welcome_email",
+        {"userId": user.id},
+        delay="5m",
+    )
 
     return JsonResponse({"id": user.id}, status=201)`,
       },

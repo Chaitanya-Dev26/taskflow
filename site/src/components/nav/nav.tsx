@@ -1,12 +1,12 @@
 "use client";
 
 import { useScrolled } from "@/lib/hooks";
-import { LINKS } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { ArrowRight, ChevronDown } from "lucide-react";
+import Link from "next/link";
 import { useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { ButtonLink } from "../ui/button";
-import { BrandIcon, Logo } from "../ui/icons";
+import { Logo } from "../ui/icons";
 import { MenuArt } from "./menu-art";
 import { MenuLink } from "./menu-link";
 import { MENUS, PAGES, type Menu } from "./menus";
@@ -22,21 +22,21 @@ export function Nav() {
       <div
         className={cn(
           "relative mx-auto flex items-center justify-between rounded-2xl border pr-2.5 pl-4 transition-[max-width,height,background-color,border-color,box-shadow] duration-300 sm:pl-5",
-          scrolled ? "h-14 max-w-[1080px] bg-background/80 shadow-2xl shadow-black backdrop-blur-xl" : "h-16 max-w-[1232px] border-transparent",
+          scrolled ? "h-14 max-w-[1080px] bg-background/80 shadow-2xl shadow-black backdrop-blur-xl" : "h-16 max-w-[1240px] border-transparent",
         )}
       >
         <div className="flex items-center gap-7">
-          <a href="#top" aria-label="TaskFlow, back to top">
+          <Link href="/" aria-label="TaskFlow, home">
             <Logo />
-          </a>
+          </Link>
           <Menus />
         </div>
         <div className="flex items-center gap-1.5">
-          <a href={LINKS.repo} className={cn(navLink, "hidden gap-2 sm:flex")}>
-            <BrandIcon name="github" className="size-4" /> GitHub
-          </a>
-          <ButtonLink href="#pricing" variant="primary" size="sm" className="label text-xs max-[400px]:hidden">
-            Get early access
+          <Link href="/dashboard" className={cn(navLink, "hidden sm:flex")}>
+            Sign in
+          </Link>
+          <ButtonLink href="/dashboard" variant="primary" size="sm" className="label text-xs">
+            Start free
           </ButtonLink>
           <PhoneMenu />
         </div>
@@ -105,9 +105,9 @@ function Menus() {
         })}
         {PAGES.map((page) => (
           <li key={page.label} onPointerEnter={() => openLater(null, 70)}>
-            <a href={page.href} className={navLink}>
+            <Link href={page.href} className={navLink}>
               {page.label}
-            </a>
+            </Link>
           </li>
         ))}
       </ul>
@@ -118,21 +118,21 @@ function Menus() {
 function Panel({ menu, onChoose }: { menu: Menu; onChoose: () => void }) {
   return (
     <div className="grid w-[58rem] grid-cols-[1fr_18rem] gap-3 rounded-2xl border bg-[#050505] p-3 shadow-2xl shadow-black">
-      <ul className="grid grid-cols-2 content-start gap-1">
+      <ul className="grid grid-flow-col grid-cols-2 grid-rows-4 gap-1">
         {menu.items.map((item) => (
           <li key={item.title}>
             <MenuLink item={item} onChoose={onChoose} />
           </li>
         ))}
       </ul>
-      <a href={menu.card.href} onClick={onChoose} className="key group flex flex-col rounded-xl p-2.5">
+      <Link href={menu.card.href} onClick={onChoose} className="key group flex flex-col rounded-xl p-2.5">
         <MenuArt art={menu.card.art} />
         <span className="mt-3.5 flex items-center gap-1.5 px-1.5 text-sm font-medium">
           {menu.card.title}
           <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
         </span>
         <span className="mt-1 px-1.5 pb-1.5 text-[13px] leading-relaxed text-pretty text-muted-foreground">{menu.card.text}</span>
-      </a>
+      </Link>
     </div>
   );
 }

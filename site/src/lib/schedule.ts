@@ -1,13 +1,13 @@
 /** The schedules offered in the cron demo: their cron expressions and when they run next. */
 
-export const REPEATS = {
+const REPEATS = {
   hourly: "Every hour",
   daily: "Every day",
   weekdays: "Every weekday",
   mondays: "Every Monday",
   monthly: "First of the month",
 } as const;
-export type Repeat = keyof typeof REPEATS;
+type Repeat = keyof typeof REPEATS;
 
 export type Schedule = { repeat: Repeat; hour: number; timeZone: string };
 
