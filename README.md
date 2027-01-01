@@ -48,6 +48,7 @@ a task to be done, and is finished once a worker has completed it.
 | **Priorities** | `high`, `default` and `low` queues, weighted so that none of them starves. Any queue can be paused. |
 | **No duplicate submissions** | Idempotency keys make it safe to send the same request twice. |
 | **Signed HTTP delivery** | Calls into your app carry an HMAC signature with replay protection. Private network addresses can be blocked. |
+| **AI agents** | An MCP server, so Claude and other agents can find out why a job failed and run it again. |
 | **Monitoring** | A live dashboard, Prometheus metrics, a ready-made Grafana dashboard and structured JSON logs. |
 
 ## Quickstart

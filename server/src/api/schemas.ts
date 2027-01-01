@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { QUEUES } from "../redis/keys.js";
 
-const JOB_TYPE = z
+export const JOB_TYPE = z
   .string()
   .min(1)
   .max(100)

@@ -45,7 +45,7 @@ The website shows where TaskFlow is going, so it is ahead of the product in this
 | Workflows with steps and approvals | Planned |
 | Limits for each customer, automatic scaling | Planned |
 | Alerts in the team's chat | Planned |
-| MCP server for Claude and other agents | Planned |
+| MCP server for Claude and other agents | Built, with four tools |
 | Single sign-on, roles, audit log | Planned |
 | Own cloud account, own keys, regions, private network | Planned |
 | A second PostgreSQL server that takes over | Planned |

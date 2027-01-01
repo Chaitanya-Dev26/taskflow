@@ -17,6 +17,7 @@
     "typecheck:test": "tsc -p tsconfig.test.json"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "cron-parser": "^5.10.7",
     "express": "^5.3.0",
     "ioredis": "^6.1.0",

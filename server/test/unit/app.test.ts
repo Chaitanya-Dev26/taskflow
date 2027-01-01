@@ -64,7 +64,7 @@ function fakeRepo(): JobsRepo & { created: NewJob[] } {
   };
 }
 
-function app(repo = fakeRepo()) {
+function app(repo = fakeRepo(), logger = createLogger("test", "silent")) {
   const app = createApp({
     jobs: repo,
     schedules: {} as SchedulesRepo,
@@ -72,7 +72,7 @@ function app(repo = fakeRepo()) {
     targets: {} as TargetsRepo,
     db: {} as Db,
     apiKey: KEY,
-    logger: createLogger("test", "silent"),
+    logger,
   });
   return { repo, http: request(app) };
 }
@@ -92,6 +92,16 @@ describe("auth", () => {
   it("leaves health endpoints public", async () => {
     const res = await app().http.get("/healthz");
     expect(res.status).toBe(200);
+  });
+});
+
+describe("logs", () => {
+  it("never contain the API key", async () => {
+    const lines: string[] = [];
+    const { http } = app(fakeRepo(), createLogger("test", "info", { write: (line) => void lines.push(line) }));
+    await http.post("/v1/jobs").set("x-api-key", KEY).set("authorization", "Bearer s3cret").send({ type: "noop" });
+    expect(lines.join("")).toContain("/v1/jobs");
+    expect(lines.join("")).not.toMatch(new RegExp(`${KEY}|s3cret`));
   });
 });
 

@@ -25,6 +25,8 @@ All routes below are under `/v1` and require `X-API-Key`. Errors are JSON:
 | `POST /targets/:job_type/rotate-secret` | Issue a new signing secret |
 | `GET /stats?window_min=60` | Throughput and latency percentiles |
 
+`POST /mcp` serves AI agents over MCP and needs the same key. See [Connect an AI agent](integration.md#connect-an-ai-agent).
+
 Outside `/v1`, no key needed: `GET /healthz`, `GET /readyz`, `GET /metrics` (Prometheus).
 
 ## Configuration
@@ -44,6 +46,7 @@ Set through environment variables.
 | `WORKER_HTTP_TARGETS` | `true` | workers | Whether this worker delivers HTTP-target jobs |
 | `UNKNOWN_TYPE_GRACE_S` | `600` | workers | How long a job waits for a capable worker after it is first handed back |
 | `CALLBACK_MAX_ATTEMPTS` | `10` | coordinator | Callback delivery attempts |
+| `MCP_READ_ONLY` | `false` | API | AI agents connected to `/mcp` can look at jobs but change nothing |
 | `DASHBOARD_READ_ONLY` | `false` | dashboard | Show everything but block every change made from the dashboard |
 
 The default for jobs without their own `max_attempts` (and no `@task` setting) is 3.

@@ -269,6 +269,29 @@ Each fire gets a unique key (`sched:<id>:<fire time>`), so a schedule can't crea
 the same fire time. Creating a schedule whose name already exists returns `409`. Preview upcoming
 run times with `GET /v1/schedules/preview?cron=0%202%20*%20*%20*&tz=Asia/Kolkata`.
 
+## Connect an AI agent
+
+Agents that speak MCP, such as Claude Code, can work with your jobs: "What failed today, and why?", "Run the failed
+invoices again."
+
+```bash
+claude mcp add --transport http taskflow "$TASKFLOW_URL/mcp" --header "X-API-Key: $TASKFLOW_API_KEY"
+```
+
+| Tool | What it does | Changes something |
+|---|---|---|
+| `list_jobs` | Finds jobs by state, type or queue | No |
+| `get_job` | Shows a job's data, every try, its log and its result | No |
+| `replay_jobs` | Runs failed jobs again, by id or all of one type | Yes |
+| `create_schedule` | Runs a job at the times you ask for | Yes |
+
+- **Replays are real.** A job can charge a card or send a message a second time. The tool is marked as one that changes
+  something, so your agent can ask you first. Don't switch that question off.
+- **Looking only:** set `MCP_READ_ONLY=true` for the API, and the two tools that change something disappear.
+- **Your agent sees your data.** `get_job` includes payloads, results and logs, and the agent sends them to its AI
+  provider. Put ids into payloads rather than names, addresses or card data.
+- **The key opens everything.** There is one key for the whole API, so only give it to agents you trust.
+
 ## A complete working example
 
 [`examples/shop`](../examples/shop) is a separate Next.js app that integrates TaskFlow as

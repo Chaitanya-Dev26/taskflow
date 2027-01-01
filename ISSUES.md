@@ -52,6 +52,7 @@ Status: 🔴 open · ✅ resolved
 | ISSUE-045 | 8 | React error 418 on the dashboard's Overview and Queues pages | ✅ resolved |
 | ISSUE-046 | 8 | Website: a link to the place you are already at did nothing | ✅ resolved |
 | ISSUE-047 | 8 | Website: the two big buttons at the top of the front page couldn't be clicked | ✅ resolved |
+| ISSUE-048 | 9 | The API wrote the API key into its logs | ✅ resolved |
 
 ---
 
@@ -551,6 +552,14 @@ Status: 🔴 open · ✅ resolved
 - **Fix:** the light ignores the mouse (`pointer-events-none`).
 - **Problem while fixing:** the click test had used the other "Start free" buttons and missed this. A new check looks at every link, button and field on all pages in five sizes, and asks what lies on top of it.
 - **Verified:** about 1,700 places checked: these 2 buttons were covered before, none is now.
+
+## ISSUE-048 — the API wrote the API key into its logs ✅
+- **Phase:** 9 (found while testing the MCP server); in the code since the first version
+- **Symptom:** every request line in the API's log contained `"x-api-key"` with the real key. Anyone who could read the logs could use the whole API.
+- **Root cause:** the request logger writes all headers, and nothing told it which ones are secret.
+- **Fix:** `server/src/lib/logger.ts` hides `X-API-Key`, `Authorization` and `Cookie`.
+- **If you ran TaskFlow with a real key:** replace the key, because older logs still contain it.
+- **Verified:** a unit test sends a request and looks for the key in everything that was logged. Found 22 times in one test run before, 0 after.
 
 ## Problems with the test setup while fixing ISSUE-034 to ISSUE-044
 None of these were TaskFlow bugs, but each could have given a wrong result.

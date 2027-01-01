@@ -27,6 +27,11 @@ const EnvSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
+  /** AI agents that connect to /mcp may look at jobs but change nothing. */
+  MCP_READ_ONLY: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
   CALLBACK_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
   CALLBACK_MAX_ATTEMPTS: z.coerce.number().int().positive().default(10),
   /** The coordinator has no HTTP API; it serves /metrics on this port. 0 disables. */

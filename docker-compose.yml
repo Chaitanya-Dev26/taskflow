@@ -7,6 +7,8 @@ x-server-env: &server-env
   TASKFLOW_SIGNING_SECRET: ${TASKFLOW_SIGNING_SECRET:-dev-signing-secret-change-me}
   # Local dev only: lets targets/callbacks reach host.docker.internal and compose services.
   ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-true}
+  # "true" lets AI agents (MCP) look at jobs but change nothing.
+  MCP_READ_ONLY: ${MCP_READ_ONLY:-false}
   LOG_LEVEL: ${LOG_LEVEL:-info}
 
 services:

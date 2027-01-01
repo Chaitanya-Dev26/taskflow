@@ -12,6 +12,7 @@ import { apiKeyAuth } from "./auth.js";
 import { errorHandler } from "./errors.js";
 import { deadLetterRouter } from "./routes/deadLetter.js";
 import { jobsRouter } from "./routes/jobs.js";
+import { mcpRouter } from "./routes/mcp.js";
 import { queuesRouter } from "./routes/queues.js";
 import { schedulesRouter } from "./routes/schedules.js";
 import { statsRouter } from "./routes/stats.js";
@@ -27,6 +28,8 @@ export interface AppDeps {
   db: Db;
   apiKey: string;
   logger: Logger;
+  /** AI agents may look at jobs but change nothing. */
+  mcpReadOnly?: boolean;
   /** Readiness probe: resolves if dependencies (PG, Redis) are reachable. */
   ready?: () => Promise<void>;
 }
@@ -88,6 +91,11 @@ export function createApp(deps: AppDeps) {
   v1.use("/targets", targetsRouter(deps.targets));
   v1.use("/stats", statsRouter(deps.db));
   app.use("/v1", v1);
+  app.use(
+    "/mcp",
+    apiKeyAuth(deps.apiKey),
+    mcpRouter({ jobs: deps.jobs, schedules: deps.schedules, logger: deps.logger, readOnly: deps.mcpReadOnly ?? false }),
+  );
 
   app.use((_req, res) => {
     res.status(404).json({ error: { code: "not_found", message: "Route not found" } });
