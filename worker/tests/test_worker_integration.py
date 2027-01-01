@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import psycopg
@@ -9,7 +10,7 @@ import redis
 
 from taskflow_worker.context import JobContext
 from taskflow_worker.registry import Registry
-from taskflow_worker.runtime import Worker
+from taskflow_worker.runtime import Outcome, Worker
 
 from .conftest import add
 
@@ -228,23 +229,45 @@ def test_effective_max_attempts_resolution(worker: Worker, registry: Registry) -
     assert worker.effective_max_attempts({"type": "other", "max_attempts": None}) == 3
 
 
-def test_handing_a_job_back_is_not_useful_work(
+def test_outcome_of_running_handing_back_and_skipping(
     worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
 ) -> None:
-    """ISSUE-024: the poll loop only speeds up after useful work. Releasing a job or
-    skipping a duplicate must not count, or useless workers starve the capable one."""
+    """The poll loop's speed depends on this. Handing a job back must slow it down, or useless
+    workers starve the capable one (ISSUE-024)."""
     add(registry, "known", lambda ctx, p: None)
     unknown = insert_job(db, "shop_only_type")
     known = insert_job(db, "known")
 
     r.lpush("tf:q:default", unknown)
-    assert worker.run_once() is True and worker.last_was_useful is False  # released
+    assert worker.run_once() is True and worker.last_outcome is Outcome.HANDED_BACK
 
     r.lpush("tf:q:default", known)
-    assert worker.run_once() is True and worker.last_was_useful is True  # ran a handler
+    assert worker.run_once() is True and worker.last_outcome is Outcome.RAN
 
-    r.lpush("tf:q:default", known)
-    assert worker.run_once() is True and worker.last_was_useful is False  # duplicate skipped
+    r.lpush("tf:q:default", known)  # a duplicate
+    assert worker.run_once() is True and worker.last_outcome is Outcome.SKIPPED
+
+
+def test_cancelled_ids_do_not_delay_the_next_job(
+    worker: Worker, db: psycopg.Connection[Any], r: redis.Redis, registry: Registry
+) -> None:
+    """ISSUE-038: each skipped id used to cost the idle backoff, up to 200 ms."""
+    started: list[float] = []
+
+    def handler(ctx: JobContext, payload: dict[str, Any]) -> None:
+        started.append(time.monotonic())
+        worker.request_stop()
+
+    add(registry, "real", handler)
+    for _ in range(20):
+        jid = insert_job(db, "real")
+        db.execute("UPDATE jobs SET state = 'cancelled' WHERE id = %s", (jid,))
+        r.lpush("tf:q:default", jid)
+    r.lpush("tf:q:default", insert_job(db, "real"))
+
+    begin = time.monotonic()
+    worker.run()
+    assert started[0] - begin < 1.5  # about 3 s when every skip waits
 
 
 def test_release_delay_grows_with_age_and_is_capped(worker: Worker) -> None:

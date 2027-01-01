@@ -10,6 +10,7 @@ import socket
 import threading
 import time
 import traceback
+from enum import Enum
 from typing import Any
 
 import redis
@@ -29,6 +30,14 @@ from .timeouts import time_limit
 
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_TIMEOUT_S = 30
+
+
+class Outcome(Enum):
+    """What happened to an id taken from Redis. Decides how fast the loop polls again."""
+
+    RAN = "ran"  # ran the job, whether it succeeded or failed
+    HANDED_BACK = "handed back"  # will reappear in the queue: for another worker, or not due yet
+    SKIPPED = "skipped"  # a duplicate, cancelled or finished job; the id is gone for good
 
 
 def make_worker_id() -> str:
@@ -57,7 +66,7 @@ class Worker:
         self.processing_key = f"tf:processing:{self.id}"
         self._dequeue = self.redis.register_script((settings.lua_dir / "dequeue.lua").read_text())
         self._stop = threading.Event()
-        self.last_was_useful = False
+        self.last_outcome: Outcome | None = None
         self.log = get_logger(worker_id=self.id)
 
     # ---- lifecycle -----------------------------------------------------------------------
@@ -94,12 +103,14 @@ class Worker:
         clean_exit = False
         try:
             while not self._stop.is_set():
-                # Handing a job back (no handler / no HTTP role) or skipping a duplicate is NOT
-                # useful work: keep backing off, so workers that can't run a job don't win every
-                # race against the one worker that can (ISSUE-024).
-                if self.run_once() and self.last_was_useful:
+                took_id = self.run_once()
+                if took_id and self.last_outcome is Outcome.SKIPPED:
+                    continue  # the next id may be a real job: don't make it wait (ISSUE-038)
+                if took_id and self.last_outcome is Outcome.RAN:
                     idle_ms = self.settings.idle_sleep_min_ms
                 else:
+                    # Also after handing a job back, so that workers that can't run a job don't
+                    # win every race against the one worker that can (ISSUE-024).
                     # Exponential idle backoff keeps Redis load low when queues are empty.
                     self._stop.wait(idle_ms / 1000)
                     idle_ms = min(idle_ms * 2, self.settings.idle_sleep_max_ms)
@@ -131,7 +142,7 @@ class Worker:
         job_id = self.dequeue()
         if job_id is None:
             return False
-        self.last_was_useful = self.process(job_id)
+        self.last_outcome = self.process(job_id)
         # Only after the outcome is committed in Postgres: if we crash before this line,
         # the reaper finds the id here and recovers it.
         self.redis.lrem(self.processing_key, 1, job_id)
@@ -166,36 +177,37 @@ class Worker:
             return self.settings.http_targets
         return self.registry.get(job["type"]) is not None
 
-    def process(self, job_id: str) -> bool:
-        """Run one job. Returns True if this worker did useful work (ran a handler)."""
+    def process(self, job_id: str) -> Outcome:
+        """Claim and run one job, if it can still be claimed and this worker can run it."""
         job = self.store.claim(job_id, self.id, self.defaults_for, self.settings.http_targets)
         if job is None:
             if self.store.requeue_if_early(job_id):
                 # Promoted before its run_at by Postgres' clock (e.g. clock skew between
                 # hosts). Put it back on the delayed queue instead of dropping it.
                 self.log.info("job not due yet; re-delayed", job_id=job_id)
-            else:
-                self.log.debug(
-                    "skipped id (duplicate, cancelled or finished)",
-                    job_id=job_id,
-                    found=self.store.describe(job_id),  # ISSUE-022 diagnostics
-                )
-            return False
+                return Outcome.HANDED_BACK
+            self.log.debug(
+                "skipped id (duplicate, cancelled or finished)",
+                job_id=job_id,
+                found=self.store.describe(job_id),  # ISSUE-022 diagnostics
+            )
+            return Outcome.SKIPPED
         # request_id links this job's log lines to the API request that created it.
         log = self.log.bind(
             job_id=job_id, type=job["type"], attempt=job["attempts"], request_id=job["request_id"]
         )
         if not self._can_run(job):
             self._handle_unknown_type(job, log)
-            return False
+            return Outcome.HANDED_BACK
         WAIT_SECONDS.labels(queue=job["queue"]).observe(max(0.0, job["wait_s"]))
         BUSY.set(1)
         try:
-            return self._run_claimed(job, log)
+            self._run_claimed(job, log)
         finally:
             BUSY.set(0)
+        return Outcome.RAN
 
-    def _run_claimed(self, job: JobRow, log: Any) -> bool:
+    def _run_claimed(self, job: JobRow, log: Any) -> None:
         job_id = str(job["id"])
         ctx = JobContext(
             job_id=job_id,
@@ -216,7 +228,7 @@ class Worker:
         except JobTimeout as exc:
             RUN_SECONDS.labels(type=job["type"]).observe(elapsed_ms() / 1000)
             self._on_failure(job, ctx, f"JobTimeout: {exc}", "timed_out", elapsed_ms(), log)
-            return True
+            return
         except PermanentError as exc:
             RUN_SECONDS.labels(type=job["type"]).observe(elapsed_ms() / 1000)
             JOBS.labels(type=job["type"], outcome="dead").inc()
@@ -224,12 +236,12 @@ class Worker:
             ctx.log(traceback.format_exc(limit=20), level="error")
             self.store.fail_permanently(job, self.id, error, "failed", elapsed_ms())
             log.warning("job failed permanently", error=error)
-            return True
+            return
         except Exception as exc:  # noqa: BLE001 - handler errors are data, not crashes
             RUN_SECONDS.labels(type=job["type"]).observe(elapsed_ms() / 1000)
             ctx.log(traceback.format_exc(limit=20), level="error")
             self._on_failure(job, ctx, error_text(exc), "failed", elapsed_ms(), log)
-            return True
+            return
 
         duration_ms = elapsed_ms()
         RUN_SECONDS.labels(type=job["type"]).observe(duration_ms / 1000)
@@ -238,7 +250,6 @@ class Worker:
             log.info("job succeeded", duration_ms=duration_ms)
         else:
             log.warning("job finished but was re-assigned meanwhile; result discarded")
-        return True
 
     def release_delay_ms(self, unhandled_s: float) -> int:
         """Hand-back delay grows with how long no worker could run the job: 1 s, rising to 5 s,
