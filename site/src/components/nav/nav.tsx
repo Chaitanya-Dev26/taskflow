@@ -1,12 +1,13 @@
 "use client";
 
+import { SIGN_IN, SIGN_UP } from "@/lib/accounts";
 import { useScrolled } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { ArrowRight, ChevronDown } from "lucide-react";
-import Link from "next/link";
 import { useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { ButtonLink } from "../ui/button";
 import { Logo } from "../ui/icons";
+import { Link } from "../ui/link";
 import { MenuArt } from "./menu-art";
 import { MenuLink } from "./menu-link";
 import { MENUS, PAGES, type Menu } from "./menus";
@@ -32,10 +33,10 @@ export function Nav() {
           <Menus />
         </div>
         <div className="flex items-center gap-1.5">
-          <Link href="/dashboard" className={cn(navLink, "hidden sm:flex")}>
+          <Link href={SIGN_IN} className={cn(navLink, "hidden sm:flex")}>
             Sign in
           </Link>
-          <ButtonLink href="/dashboard" variant="primary" size="sm" className="label text-xs">
+          <ButtonLink href={SIGN_UP} variant="primary" size="sm" className="label text-xs">
             Start free
           </ButtonLink>
           <PhoneMenu />

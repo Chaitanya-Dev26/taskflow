@@ -34,7 +34,7 @@ function Heading({ title, children, as: Tag = "h2", className }: { title: string
   );
 }
 
-/** The top of every page except the home page. */
+/** The top of every other page. The home page and the launch page have an Opening. */
 export const PageTop = ({ title, text, children }: { title: string; text: string; children?: ReactNode }) => (
   // It starts behind the menu, so the two lines run up to the top of the page.
   <Frame className="-mt-[4.75rem] pt-[4.75rem]">

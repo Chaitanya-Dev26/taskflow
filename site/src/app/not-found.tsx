@@ -2,8 +2,8 @@ import { ButtonLink } from "@/components/ui/button";
 import { Logo } from "@/components/ui/icons";
 import { JobField } from "@/components/ui/job-field";
 import { Frame } from "@/components/ui/layout";
+import { Link } from "@/components/ui/link";
 import type { Metadata } from "next";
-import Link from "next/link";
 
 export const metadata: Metadata = { title: "Page not found" };
 

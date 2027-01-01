@@ -1,5 +1,3 @@
-import { nextRuns } from "@/lib/schedule";
-
 /** One question and what Claude does about it. */
 type Scene = {
   /** On the button that plays the scene. */
@@ -11,9 +9,12 @@ type Scene = {
 };
 
 /** The next Monday at 9, as in "Monday 4 January". It stays on one line. */
-const nextMonday = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })
-  .format(nextRuns({ repeat: "mondays", hour: 9, timeZone: "UTC" }, Date.now(), 1)[0])
-  .replaceAll(" ", "\u00a0");
+function nextMonday() {
+  const now = new Date();
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ((8 - now.getDay()) % 7), 9);
+  if (monday < now) monday.setDate(monday.getDate() + 7);
+  return monday.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replaceAll(" ", "\u00a0");
+}
 
 /** They follow each other like one conversation: what the second scene repairs, stays repaired in the third. */
 export const SCENES: Scene[] = [
@@ -34,6 +35,6 @@ export const SCENES: Scene[] = [
     label: "Weekly report",
     prompt: "Send the sales report every Monday at 9",
     tool: "create_schedule",
-    answer: `It’s on the schedule. The first report goes out on ${nextMonday}, at 09:00.`,
+    answer: `It’s on the schedule. The first report goes out on ${nextMonday()}, at 09:00.`,
   },
 ];

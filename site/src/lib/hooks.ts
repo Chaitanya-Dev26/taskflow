@@ -42,6 +42,28 @@ export function useLoop(ref: RefObject<HTMLElement | null>, steps: number, ms: n
   return reducedMotion ? still : step;
 }
 
+/** The time in seconds since 1970, for clocks. Undefined until the page has started in the browser. */
+export function useSeconds(): number | undefined {
+  return useSyncExternalStore(
+    onEverySecond,
+    () => Math.floor(Date.now() / 1000),
+    () => undefined,
+  );
+}
+
+/** Waits for the next second each time, so that none is skipped. */
+function onEverySecond(onChange: () => void) {
+  let timer: ReturnType<typeof setTimeout>;
+  function wait() {
+    timer = setTimeout(() => {
+      onChange();
+      wait();
+    }, 1000 - (Date.now() % 1000));
+  }
+  wait();
+  return () => clearTimeout(timer);
+}
+
 export function useScrolled(distance = 24): boolean {
   return useSyncExternalStore(
     (onChange) => {

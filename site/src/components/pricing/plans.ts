@@ -1,3 +1,5 @@
+import { SIGN_UP } from "../../lib/accounts.ts";
+
 /** Prices and amounts are placeholders until they are decided. */
 
 export const PLANS = ["Free", "Pro", "Business", "Enterprise"] as const;
@@ -9,7 +11,7 @@ export const DETAILS: Record<Plan, { price: string; per?: string; text: string; 
     text: "For a first try.",
     jobs: 50_000,
     points: ["50,000 jobs a month", "5 jobs at once", "Logs for one day"],
-    button: { label: "Start free", href: "/dashboard" },
+    button: { label: "Start free", href: SIGN_UP },
   },
   Pro: {
     price: "$49",
@@ -17,7 +19,7 @@ export const DETAILS: Record<Plan, { price: string; per?: string; text: string; 
     text: "For a product with customers.",
     jobs: 1_000_000,
     points: ["1 million jobs a month", "50 jobs at once", "Logs for 14 days", "Alerts and limits"],
-    button: { label: "Start with Pro", href: "/dashboard" },
+    button: { label: "Start with Pro", href: SIGN_UP },
   },
   Business: {
     price: "$299",
@@ -25,7 +27,7 @@ export const DETAILS: Record<Plan, { price: string; per?: string; text: string; 
     text: "For a growing company.",
     jobs: 10_000_000,
     points: ["10 million jobs a month", "500 jobs at once", "Logs for 90 days", "Single sign-on, roles, audit log"],
-    button: { label: "Start with Business", href: "/dashboard" },
+    button: { label: "Start with Business", href: SIGN_UP },
   },
   Enterprise: {
     price: "Let’s talk",

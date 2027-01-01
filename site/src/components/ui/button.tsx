@@ -1,6 +1,7 @@
+import { SIGN_UP } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
-import Link from "next/link";
 import type { ButtonHTMLAttributes, ComponentProps } from "react";
+import { Link } from "./link";
 
 const variants = {
   primary: "bg-foreground text-background hover:bg-foreground/85",
@@ -32,7 +33,7 @@ export function Button({ variant, size, className, ...props }: ButtonHTMLAttribu
 /** The two ways to go on from here, in every place that asks for a decision. */
 export const StartButtons = ({ className }: { className?: string }) => (
   <div className={cn("flex flex-wrap gap-3", className)}>
-    <ButtonLink href="/dashboard" variant="primary">
+    <ButtonLink href={SIGN_UP} variant="primary">
       Start free
     </ButtonLink>
     <ButtonLink href="/contact">Talk to sales</ButtonLink>

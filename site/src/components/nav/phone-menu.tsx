@@ -1,10 +1,11 @@
 "use client";
 
+import { SIGN_IN, SIGN_UP } from "@/lib/accounts";
 import { Menu as MenuIcon, Plus, X } from "lucide-react";
-import Link from "next/link";
 import { useRef } from "react";
 import { ButtonLink } from "../ui/button";
 import { Logo } from "../ui/icons";
+import { Link } from "../ui/link";
 import { MenuLink } from "./menu-link";
 import { MENUS, PAGES } from "./menus";
 
@@ -54,8 +55,10 @@ export function PhoneMenu() {
           ))}
         </nav>
         <div className="grid shrink-0 grid-cols-2 gap-3 border-t p-5">
-          <ButtonLink href="/dashboard">Sign in</ButtonLink>
-          <ButtonLink href="/dashboard" variant="primary">
+          <ButtonLink href={SIGN_IN} onClick={close}>
+            Sign in
+          </ButtonLink>
+          <ButtonLink href={SIGN_UP} onClick={close} variant="primary">
             Start free
           </ButtonLink>
         </div>

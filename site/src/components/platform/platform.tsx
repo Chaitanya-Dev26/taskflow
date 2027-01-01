@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { Section } from "../ui/layout";
+import { Link } from "../ui/link";
 import { Limits } from "./limits";
 import { Queues } from "./queues";
 import { Replay } from "./replay";
