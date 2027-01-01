@@ -15,10 +15,28 @@ const HTTP_URL = z
 
 const MAX_DELAY_MS = 365 * 24 * 3600 * 1000;
 
+const MAX_PAYLOAD_DEPTH = 200;
+
+/** Goes level by level: a recursive check would itself run out of stack. */
+function isNestedWithin(value: unknown, maxDepth: number): boolean {
+  let level = [value];
+  for (let depth = 0; depth <= maxDepth; depth++) {
+    level = level.flatMap((v) => (typeof v === "object" && v !== null ? Object.values(v) : []));
+    if (level.length === 0) return true;
+  }
+  return false;
+}
+
+const PAYLOAD = z
+  .record(z.string(), z.unknown())
+  .refine((p) => isNestedWithin(p, MAX_PAYLOAD_DEPTH), {
+    message: `payload may be nested at most ${MAX_PAYLOAD_DEPTH} levels deep`,
+  });
+
 export const CreateJobBody = z
   .object({
     type: JOB_TYPE,
-    payload: z.record(z.string(), z.unknown()).default({}),
+    payload: PAYLOAD.default({}),
     queue: z.enum(QUEUES).default("default"),
     max_attempts: z.number().int().min(1).max(25).optional(),
     timeout_s: z.number().int().min(1).max(3600).optional(),
@@ -75,7 +93,7 @@ export const CreateScheduleBody = z.object({
   cron_expr: CRON,
   timezone: TIMEZONE.default("UTC"),
   job_type: JOB_TYPE,
-  payload: z.record(z.string(), z.unknown()).default({}),
+  payload: PAYLOAD.default({}),
   queue: z.enum(QUEUES).default("default"),
   max_attempts: z.number().int().min(1).max(25).nullish(),
   timeout_s: z.number().int().min(1).max(3600).nullish(),
@@ -88,7 +106,7 @@ export const PatchScheduleBody = z
     cron_expr: CRON,
     timezone: TIMEZONE,
     job_type: JOB_TYPE,
-    payload: z.record(z.string(), z.unknown()),
+    payload: PAYLOAD,
     queue: z.enum(QUEUES),
     max_attempts: z.number().int().min(1).max(25).nullable(),
     timeout_s: z.number().int().min(1).max(3600).nullable(),

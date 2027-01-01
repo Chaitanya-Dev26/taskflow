@@ -69,7 +69,8 @@ export function createSchedulesRepo(db: Db): SchedulesRepo {
 
     async create(input) {
       // Validates the expression/timezone (throws CronError) and computes the first fire time.
-      const next = input.enabled ? nextRun(input.cron_expr, input.timezone, new Date()) : null;
+      const firstRun = nextRun(input.cron_expr, input.timezone, new Date());
+      const next = input.enabled ? firstRun : null;
       try {
         const { rows } = await db.query<ScheduleRow>(
           `INSERT INTO schedules (name, cron_expr, timezone, job_type, payload, queue,
@@ -94,13 +95,12 @@ export function createSchedulesRepo(db: Db): SchedulesRepo {
         const cur = rows[0];
         if (!cur) return null;
         const merged = { ...cur, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) };
-        const timingChanged =
-          patch.cron_expr !== undefined || patch.timezone !== undefined || patch.enabled !== undefined;
-        const next = !merged.enabled
-          ? null
-          : timingChanged || !cur.next_run_at
-            ? nextRun(merged.cron_expr, merged.timezone, new Date())
-            : cur.next_run_at;
+        const timingChanged = patch.cron_expr !== undefined || patch.timezone !== undefined;
+        const starting = merged.enabled && (patch.enabled !== undefined || !cur.next_run_at);
+        // Validates a changed expression/timezone even while the schedule is disabled (ISSUE-041).
+        const nextFire =
+          timingChanged || starting ? nextRun(merged.cron_expr, merged.timezone, new Date()) : cur.next_run_at;
+        const next = merged.enabled ? nextFire : null;
         try {
           const res = await tx.query<ScheduleRow>(
             `UPDATE schedules SET name = $2, cron_expr = $3, timezone = $4, job_type = $5, payload = $6,

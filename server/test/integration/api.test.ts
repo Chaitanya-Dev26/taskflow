@@ -177,6 +177,31 @@ describe("schedules API", () => {
     expect((await post("/v1/schedules", body)).status).toBe(409);
   });
 
+  it("rejects invalid cron and timezone on disabled schedules too (ISSUE-041)", async () => {
+    const off = { name: "off", cron_expr: "0 9 * * *", job_type: "noop", enabled: false };
+    expect((await post("/v1/schedules", { ...off, cron_expr: "not a cron at all" })).status).toBe(400);
+    expect((await post("/v1/schedules", { ...off, timezone: "Mars/Base" })).status).toBe(400);
+
+    const created = await post("/v1/schedules", off);
+    expect(created.status).toBe(201);
+    expect(created.body.schedule.next_run_at).toBeNull();
+    const url = `/v1/schedules/${created.body.schedule.id}`;
+    expect((await patch(url, { cron_expr: "61 * * * *" })).status).toBe(400);
+    expect((await patch(url, { timezone: "Mars/Base" })).status).toBe(400);
+    expect((await get(url)).body.schedule).toMatchObject({ cron_expr: "0 9 * * *", timezone: "UTC" });
+  });
+
+  it("can still edit a disabled schedule that was saved with an invalid cron before ISSUE-041", async () => {
+    const { rows } = await db.query(
+      `INSERT INTO schedules (name, cron_expr, timezone, job_type, enabled) VALUES ('legacy', 'nonsense', 'UTC', 'noop', false) RETURNING id`,
+    );
+    const url = `/v1/schedules/${rows[0].id}`;
+    expect((await patch(url, { name: "renamed", enabled: false })).status).toBe(200);
+    expect((await patch(url, { enabled: true })).status).toBe(400);
+    const fixed = await patch(url, { cron_expr: "0 9 * * *", enabled: true });
+    expect(fixed.body.schedule.next_run_at).not.toBeNull();
+  });
+
   it("previews upcoming fire times", async () => {
     const res = await get(`/v1/schedules/preview?cron=${encodeURIComponent("0 9 * * 1-5")}&tz=UTC&count=3`);
     expect(res.status).toBe(200);
@@ -186,6 +211,26 @@ describe("schedules API", () => {
       expect(d.getUTCHours()).toBe(9);
       expect([1, 2, 3, 4, 5]).toContain(d.getUTCDay());
     }
+  });
+});
+
+describe("requests that can never work get a 4xx, so clients don't retry them (ISSUE-040)", () => {
+  const raw = (body: string, type = "application/json") =>
+    http.post("/v1/jobs").set("x-api-key", KEY).set("content-type", type).send(body);
+  const nested = `${"[".repeat(100_000)}${"]".repeat(100_000)}`;
+
+  it.each([
+    ["a body over 1 MB", () => raw(JSON.stringify({ type: "noop", payload: { x: "a".repeat(1_100_000) } })), 413, "payload_too_large"],
+    ["an unknown charset", () => raw(`{"type":"noop"}`, "application/json; charset=nope"), 415, "bad_request"],
+    ["a null character in the payload", () => raw(`{"type":"noop","payload":{"a":"x\\u0000y"}}`), 400, "invalid_text"],
+    ["half an emoji in the payload", () => raw(`{"type":"noop","payload":{"a":"\\ud83d"}}`), 400, "invalid_text"],
+    ["a payload nested too deeply", () => raw(`{"type":"noop","payload":{"a":${nested}}}`), 400, "validation_error"],
+    ["a null character in a name", () => post("/v1/schedules", { name: "a\u0000b", cron_expr: "0 9 * * *", job_type: "noop" }), 400, "invalid_text"],
+    ["a malformed URL", () => get("/v1/jobs/%ff"), 400, "bad_request"],
+  ])("%s", async (_name, send, status, code) => {
+    const res = await send();
+    expect({ status: res.status, code: res.body.error?.code }).toEqual({ status, code });
+    expect((await db.query(`SELECT count(*)::int AS n FROM jobs`)).rows[0].n).toBe(0);
   });
 });
 
