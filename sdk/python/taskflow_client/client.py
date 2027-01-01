@@ -104,8 +104,13 @@ class TaskFlow:
         *,
         timezone: str = "UTC",
         queue: str = "default",
+        max_attempts: int | None = None,
+        timeout_s: int | None = None,
+        target_url: str | None = None,
     ) -> Json:
-        body = {
+        """Run a job at the times of a cron expression. `target_url` is for jobs that run in your
+        app: TaskFlow POSTs them to that address."""
+        body: Json = {
             "name": name,
             "cron_expr": cron,
             "job_type": type,
@@ -113,6 +118,12 @@ class TaskFlow:
             "timezone": timezone,
             "queue": queue,
         }
+        if max_attempts is not None:
+            body["max_attempts"] = max_attempts
+        if timeout_s is not None:
+            body["timeout_s"] = timeout_s
+        if target_url:
+            body["target_url"] = target_url
         return self._request("POST", "/v1/schedules", body)["schedule"]  # type: ignore[no-any-return]
 
     # ---- transport -----------------------------------------------------------------------

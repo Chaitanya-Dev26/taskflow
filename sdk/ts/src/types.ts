@@ -56,6 +56,9 @@ export interface Schedule {
   job_type: string;
   payload: Record<string, unknown>;
   queue: Queue;
+  max_attempts: number | null;
+  timeout_s: number | null;
+  target_url: string | null;
   enabled: boolean;
   next_run_at: string | null;
   last_run_at: string | null;
@@ -68,5 +71,9 @@ export interface ScheduleInput {
   payload?: Record<string, unknown>;
   timezone?: string;
   queue?: Queue;
+  maxAttempts?: number;
+  timeoutSeconds?: number;
+  /** HTTP target mode: TaskFlow POSTs the jobs of this schedule to this URL in your app. */
+  targetUrl?: string;
   enabled?: boolean;
 }

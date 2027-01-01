@@ -97,6 +97,7 @@ export const CreateScheduleBody = z.object({
   queue: z.enum(QUEUES).default("default"),
   max_attempts: z.number().int().min(1).max(25).nullish(),
   timeout_s: z.number().int().min(1).max(3600).nullish(),
+  target_url: HTTP_URL.nullish(),
   enabled: z.boolean().default(true),
 });
 
@@ -110,6 +111,7 @@ export const PatchScheduleBody = z
     queue: z.enum(QUEUES),
     max_attempts: z.number().int().min(1).max(25).nullable(),
     timeout_s: z.number().int().min(1).max(3600).nullable(),
+    target_url: HTTP_URL.nullable(),
     enabled: z.boolean(),
   })
   .partial()

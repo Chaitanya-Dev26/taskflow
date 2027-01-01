@@ -26,7 +26,7 @@ const options: TaskFlowClientOptions = { baseUrl: "http://localhost:8080", apiKe
 const tf = new TaskFlowClient(options);
 const queue: Queue = "high";
 const enqueue: EnqueueOptions = { delay: "10m", queue, idempotencyKey: "welcome:1", callbackUrl: "https://app/cb" };
-const input: ScheduleInput = { name: "nightly", cron: "0 2 * * *", type: "report", timezone: "Asia/Kolkata" };
+const input: ScheduleInput = { name: "nightly", cron: "0 2 * * *", type: "report", timezone: "Asia/Kolkata", targetUrl: "https://app/jobs" };
 
 export async function customerCode(): Promise<void> {
   const job: Job<{ userId: number }> = await tf.enqueue("send_welcome_email", { userId: 1 }, enqueue);

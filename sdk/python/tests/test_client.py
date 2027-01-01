@@ -91,6 +91,24 @@ def test_enqueue_maps_options_and_sends_idempotency_key(fake: tuple[str, Fake]) 
     }
 
 
+def test_create_schedule_sends_only_what_is_set(fake: tuple[str, Fake]) -> None:
+    url, f = fake
+    f.responses = [(201, {"schedule": {"id": "s1"}}), (201, {"schedule": {"id": "s2"}})]
+    tf = TaskFlow(url, "k")
+    assert tf.create_schedule("weekly", "0 9 * * 1", "sales_report") == {"id": "s1"}
+    limits: dict[str, Any] = {"max_attempts": 1, "timeout_s": 60, "target_url": "https://app/jobs"}
+    tf.create_schedule("weekly", "0 9 * * 1", "sales_report", **limits)
+    defaults = {
+        "name": "weekly",
+        "cron_expr": "0 9 * * 1",
+        "job_type": "sales_report",
+        "payload": {},
+        "timezone": "UTC",
+        "queue": "default",
+    }
+    assert [r["body"] for r in f.requests] == [defaults, {**defaults, **limits}]
+
+
 def test_enqueue_retries_5xx_with_same_key(fake: tuple[str, Fake]) -> None:
     url, f = fake
     f.responses = [(503, {}), (502, {}), (202, {"job": {"id": "j1"}})]
